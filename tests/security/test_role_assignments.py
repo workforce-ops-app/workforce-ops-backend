@@ -19,6 +19,7 @@ from app.approvals.models import ApprovalRequest
 from app.audit import Actor
 from app.authz.models import Role, RoleAssignment, RolePermission
 from app.authz.roles import assign_role
+from app.modules.org.models import Department
 from tests.people_data import actions, people
 from tests.shift_data import PASSWORD, ShiftSetup, shifts
 
@@ -231,6 +232,34 @@ def test_a_role_at_your_own_level_only_opens_a_request(people: ShiftSetup) -> No
     assert actions(people, "approval.requested") == ["approval.requested"]
     # Asking twice is refused.
     assert admin.post(URL, json=body).status_code == 409
+
+
+@pytest.mark.parametrize("scope", ["employee", "department", "company"])
+def test_a_request_names_the_place_the_role_would_apply_to(people: ShiftSetup, scope: str) -> None:
+    """#215 (review of frontend #93): a role "for one person" names that person, so the
+    reviewer knows whom it would reach; a department is named too, the company is not."""
+    admin = people.browser("admin")
+    reenter(admin)  # admin-level: the password first
+    # The place: Ana herself, the front desk department, or the whole company.
+    where = {"employee": people.ids["ana"], "department": people.ids["front"], "company": None}
+    body: dict[str, str] = {
+        "user_id": str(people.ids["chef"]),
+        "role_id": str(role_id(people, "administrator")),
+        "scope_type": scope,
+    }
+    if where[scope] is not None:
+        body["scope_id"] = str(where[scope])
+    asked = admin.post(URL, json=body)
+    assert asked.status_code == 202, asked.text
+    with people.db() as db:
+        front = db.get(Department, people.ids["front"])
+        assert front is not None
+        expected = {"employee": "Ana", "department": front.name, "company": None}[scope]
+    assert asked.json()["scope_name"] == expected
+    # The reviewer (the owner) sees the same name in the list waiting for them.
+    owner = people.browser("owner")
+    waiting = owner.get("/api/approval-requests", params={"view": "to_review"})
+    assert [item["scope_name"] for item in waiting.json()["items"]] == [expected]
 
 
 def test_a_smaller_role_is_given_at_once(people: ShiftSetup, scheduler: uuid.UUID) -> None:

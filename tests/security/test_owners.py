@@ -46,6 +46,7 @@ def three_owners(setup: ShiftSetup) -> None:
     assert propose_add(owner, setup, "admin") == 200
     asked = owner.post(URL, json={"user_id": str(setup.ids["chef"])})
     assert asked.status_code == 202, asked.text
+    assert asked.json()["scope_name"] is None  # only role requests have a place (#215)
     admin = reenter(setup.browser("admin"))
     assert admin.post(f"/api/approval-requests/{asked.json()['id']}/approve").status_code == 200
     assert owners(setup) == ids(setup, "owner", "admin", "chef")

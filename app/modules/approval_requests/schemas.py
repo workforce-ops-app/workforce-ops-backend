@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.approvals.models import ApprovalDecision, ApprovalRequest
 from app.approvals.service import handler_for
 from app.authz.models import Role
-from app.modules.org.models import User
+from app.modules.org.models import Department, Team, User
 
 
 class Reviewer(BaseModel):
@@ -48,6 +48,13 @@ class ApprovalRequestOut(BaseModel):
     requested_by_name: str
     subject_name: str
     role_name: str | None
+    # Where a role request would apply, by name (#215): the department, the team, or the
+    # one person the role would be over; None for the whole company and for other kinds.
+    # Without it a role "for one person" cannot be judged (review of frontend #93). The
+    # place was checked when the request was made: the requester may give roles there,
+    # so it is inside the scope of everyone above them who reviews it, and the subject
+    # would act on it once approved.
+    scope_name: str | None
 
 
 class ApprovalRequestList(BaseModel):
@@ -72,6 +79,7 @@ def shown(db: Session, item: ApprovalRequest) -> ApprovalRequestOut:
         requested_by_name=_name(db, item.requested_by),
         subject_name=_name(db, item.subject_user_id),
         role_name=_role_name(db, item),
+        scope_name=_scope_name(db, item),
     )
 
 
@@ -87,6 +95,29 @@ def _role_name(db: Session, item: ApprovalRequest) -> str | None:
         return None
     role = db.get(Role, uuid.UUID(str(role_id)))
     return role.name if role else None
+
+
+def _scope_name(db: Session, item: ApprovalRequest) -> str | None:
+    """The name of the place a role request would apply to (payload scope_type and
+    scope_id), else None: the whole company, or a request of another kind."""
+    if item.kind != "role_assignment":
+        return None
+    scope_id = item.payload.get("scope_id")
+    if not scope_id:
+        return None  # the whole company: no place to name
+    # The stored ID is text in the JSON payload; back to a UUID for the lookup.
+    key = uuid.UUID(str(scope_id))
+    match item.payload.get("scope_type"):
+        case "department":
+            department = db.get(Department, key)
+            return department.name if department else None
+        case "team":
+            team = db.get(Team, key)
+            return team.name if team else None
+        case "employee":
+            return _name(db, key)
+        case _:
+            return None
 
 
 def _reviewers(db: Session, item: ApprovalRequest) -> list[Reviewer]:
