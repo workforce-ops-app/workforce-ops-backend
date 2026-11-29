@@ -84,6 +84,39 @@ def test_a_request_shows_the_shifts_it_affects(people: ShiftSetup) -> None:
     assert approval.review_by == first_midnight.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
 
 
+def test_every_time_in_the_answers_is_utc_with_its_zone(people: ShiftSetup) -> None:
+    """Review of frontend #95 (#219): shift times came back without a zone, so a browser
+    read them as its own local time (seven hours off in Denver for a Chicago shift). As in
+    the schedule API, every moment is UTC and ends in Z. Corbin's case: an overnight shift
+    from the evening before into the day off, and a daytime one on it."""
+    evening = datetime.combine(day(1), datetime.min.time(), CHICAGO).replace(hour=22)
+    daytime = datetime.combine(day(2), datetime.min.time(), CHICAGO).replace(hour=10)
+    utc = ZoneInfo("UTC")
+    overnight = people.new_shift(
+        employee_id=people.ids["ana"],
+        starts_at=iso(evening.astimezone(utc)),
+        ends_at=iso((evening + timedelta(hours=8)).astimezone(utc)),
+    )
+    day_shift = people.new_shift(
+        employee_id=people.ids["ana"],
+        starts_at=iso(daytime.astimezone(utc)),
+        ends_at=iso((daytime + timedelta(hours=4)).astimezone(utc)),
+    )
+    made = ask(people.browser("ana"), 2, 2)
+    assert made["code"] == 201, made
+    # The reviewer's view (the review page's source), and the employee's own answer.
+    detail = people.browser("chef").get(f"{URL}/{made['id']}").json()
+    for answer in (detail, made):
+        times = {s["id"]: (s["starts_at"], s["ends_at"]) for s in answer["affected_shifts"]}
+        # The exact moments, each with its Z: the same strings the schedule API sends.
+        assert times == {
+            overnight["id"]: (overnight["starts_at"], overnight["ends_at"]),
+            day_shift["id"]: (day_shift["starts_at"], day_shift["ends_at"]),
+        }
+        assert all(start.endswith("Z") and end.endswith("Z") for start, end in times.values())
+        assert answer["created_at"].endswith("Z")
+
+
 def test_the_days_must_follow_the_rules(people: ShiftSetup) -> None:
     ana = people.browser("ana")
     assert ask(ana, 0, 1)["code"] == 422  # today: too late to review

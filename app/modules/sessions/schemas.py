@@ -1,9 +1,10 @@
 """Request and response shapes for signing in and out (authentication.md, decision 0026)."""
 
 import uuid
-from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+from app.core.moments import UtcMoment
 
 
 class SignInRequest(BaseModel):
@@ -39,7 +40,7 @@ class SessionInfo(BaseModel):
     # interface's menu only; the API checks each request itself.
     permissions: list[str]
     # When the session ends at the latest (the 30-day maximum), in UTC.
-    expires_at: datetime
+    expires_at: UtcMoment
     # Sent back as X-CSRF-Token on every request that changes something (app/auth/csrf.py).
     csrf_token: str
 
