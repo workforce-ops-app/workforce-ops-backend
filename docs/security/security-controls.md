@@ -118,7 +118,21 @@ Every key, algorithm, and random value the backend uses (ASVS V11.1.2).
 | Record IDs | UUIDv7 ([0019](https://github.com/workforce-ops-app/.github/blob/main/docs/decisions/0019-uuidv7-ids.md)) | none | the database | identifying records; never used as secrets |
 | List cursors | base64url-encoded JSON (not encrypted, not secret) | none | the answer | the next page of a list |
 
-Keys are generated with `python -c "import secrets; print(secrets.token_urlsafe(32))"` (`.env.example`). How keys are rotated and retired is not written down yet (audit finding A2, #93).
+What each piece of data needs, by protection level, is in the [data classification](data-classification.md).
+
+### Key lifecycle
+
+How each secret is made, who holds it, and when and how it is replaced and retired (ASVS V11.1.1; audit finding A2, #93). The steps are in the [rotate secrets](../operations/rotate-secrets.md) runbook.
+
+| Secret | Made | Held by | Rotated | Retired | If it leaks |
+|---|---|---|---|---|---|
+| `CSRF_KEY` | `python -c "import secrets; print(secrets.token_urlsafe(32))"` (32 random bytes), on the machine that runs the API | the `.env` of that machine; the two teammates who run it | when it may have leaked, when someone with access to the `.env` leaves, and once a year | at once: the old key is simply deleted, since nothing stored depends on it | rotate at once. Tokens are worked out from the key and each session, never stored, so a new key makes every old token useless; open pages get one 403 and must reload. Sessions stay signed in |
+| `AUDIT_SIGNING_KEY` with `AUDIT_KEY_ID` | as `CSRF_KEY`, never the same value (the API refuses to start); a new ID for each key, such as `prod-2` | as `CSRF_KEY` | as `CSRF_KEY` | the old key moves to `AUDIT_PREVIOUS_KEYS` under its ID and signs nothing more; it is kept as long as entries signed with it exist (forever, since the audit log is kept forever), because verification needs it (`app/audit/verify.py`). Removing it makes those entries fail with "signed with key ... which is not available" | rotate at once, then verify every chain. Someone with the key and the application's database user can only add forged entries (the user may not change or delete entries, `app/db/grants.py`); someone with the key and a stronger user could rewrite a chain, which the chain heads copied to the application log each night show (`app/jobs/verify_audit_log.py`). Entries after the last trusted head copy are suspect; record the rotation in an issue |
+| Database passwords (application, migrations, backup, root) | a long random value per user, chosen before the first start (`.env`) | the `.env`; each password goes only to the service that uses it | when it may have leaked, and when someone with access leaves | `ALTER USER` sets the new one; the old one stops working at once | rotate that user's password; the application and backup users can read every company's data, so treat a leak of those as a leak of the database |
+| Backup key pair (`backup-cert.pem` public, `backup-key.pem` private) | `openssl req -x509 -newkey rsa:3072 ... -days 3650` on a teammate's own computer ([backup and restore](../operations/backup-and-restore.md#set-up-backups-once-per-machine)) | the certificate on the backup machine; the private key off it, one copy per teammate | when the private key may have leaked, and before the certificate expires (10 years) | the old private key is kept until the last backup encrypted to it is pruned (92 days), then destroyed | make a new pair and use it for every new backup; the backups encrypted to the old certificate are exposed, so treat them as leaked data |
+| `DEMO_PASSWORD` | a few words, chosen locally | the local or demo `.env` | whenever the demo machine changes hands | with the demo data | not a production secret: production never sets it |
+| Session and link tokens | 32 random bytes each, per sign-in or link | the browser (cookie) or the link; only their SHA-256 is stored | not rotated: each lives at most 30 days (sessions) or 48 hours (links) | at expiry, sign-out, password change, or deactivation | the person changes their password (every session ends), or an administrator signs them out everywhere |
+| Argon2id settings | in `app/auth/passwords.py` | the code | when the settings rise | each hash is upgraded at the person's next sign-in (`needs_rehash`) | not a secret |
 
 ## Logs
 

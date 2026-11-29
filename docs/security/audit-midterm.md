@@ -241,7 +241,7 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 
 | ID | L | Requirement (summary) | Result | Where it is checked |
 |---|---|---|---|---|
-| V11.1.1 | 2 | Key management policy and lifecycle | **Fail** | Keys are separate and kept out of the database, but creation, rotation, and retirement are not written down. A2: #93 |
+| V11.1.1 | 2 | Key management policy and lifecycle | **Fail** | Keys are separate and kept out of the database, but creation, rotation, and retirement are not written down. A2: #93 (since written: [key lifecycle](security-controls.md#key-lifecycle)) |
 | V11.1.2 | 2 | Cryptographic inventory | Pass | Added by this audit: [security controls: cryptography](security-controls.md#cryptography) |
 | V11.2.1 | 2 | Validated crypto libraries | Pass | argon2-cffi, Python's `hashlib`, `hmac`, `secrets` (OpenSSL) |
 | V11.2.2 | 2 | Crypto agility | Pass | Argon2id settings are stored in each hash and upgraded at sign-in; audit entries store their key ID |
@@ -292,7 +292,7 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 
 | ID | L | Requirement (summary) | Result | Where it is checked |
 |---|---|---|---|---|
-| V14.1.1 | 2 | Sensitive data is identified and classified | **Fail** | The threat model lists what we protect, but no protection levels. A2: #93 |
+| V14.1.1 | 2 | Sensitive data is identified and classified | **Fail** | The threat model lists what we protect, but no protection levels. A2: #93 (since written: [data classification](data-classification.md)) |
 | V14.1.2 | 2 | Each protection level has requirements | **Fail** | As above. A2: #93 |
 | V14.2.1 | 1 | No sensitive data in URLs | Pass | Session in a cookie, password in the body |
 | V14.2.2 | 2 | No sensitive data cached in server components | Pass | `Cache-Control: no-store` on every answer; `tests/security/test_no_store.py` |

@@ -1,0 +1,103 @@
+# Data classification
+
+**In short:** every kind of data the backend holds, sorted into four protection levels, and what each level requires for storage, logs, caching, how long it is kept, and who may see it. A new feature finds its data here and follows that level's rules. The last section checks today's code against the rules.
+
+- **Status:** current for the final backend (2026-11-28); answers midterm audit finding A2 (#93) for ASVS 5.0 V14.1.1, V14.1.2, and V14.2.4
+- **Related:** [security controls](security-controls.md) (each protection and its test; the [key lifecycle](security-controls.md#key-lifecycle)), [threat model](threat-model.md), [data model](../architecture/data-model.md#retention), [audit log](../architecture/audit-log.md), [rotate secrets](../operations/rotate-secrets.md), [backup and restore](../operations/backup-and-restore.md)
+
+## The four levels
+
+| Level | What it is | Harm if it leaks |
+|---|---|---|
+| **Restricted** | secrets that prove who someone is or let someone act as the system: keys, passwords, tokens, and their hashes | anyone holding it can sign in as a person, forge requests or audit entries, or read the backups |
+| **Confidential** | personal data and what people do at work: names, emails, schedules, time off, messages, and the records about them | people's privacy, and their employer's; one company's people seen by another company is the worst case (threat I1) |
+| **Internal** | how a company is set up: departments, teams, roles, permissions given, settings | shows a company's structure and who may do what, which helps an attacker plan; not personal on its own |
+| **Public** | anything meant to be seen without signing in | none |
+
+When one record mixes levels, it follows the highest one. A record that names a person is Confidential even if the rest is Internal.
+
+## What is at each level
+
+| Data | Level | Where it is |
+|---|---|---|
+| `AUDIT_SIGNING_KEY`, `AUDIT_PREVIOUS_KEYS`, `CSRF_KEY` | Restricted | environment only (`.env` on the machine running the API) |
+| Database passwords (application, migrations, backup, root) | Restricted | environment only |
+| Private backup key (`backup-key.pem`) | Restricted | off the machine, one copy per teammate ([backup and restore](../operations/backup-and-restore.md)) |
+| `DEMO_PASSWORD` | Restricted | environment of a local or demo machine; never set in production |
+| Passwords | Restricted | never stored; only their Argon2id hash in `users.password_hash` |
+| Password hashes | Restricted | `users.password_hash` |
+| Session tokens | Restricted | the browser's `__Host-session` cookie only; their SHA-256 in `sessions.token_hash` |
+| Setup and reset link tokens | Restricted | after the `#` of the link, shown once; their SHA-256 in `one_time_tokens.token_hash` |
+| CSRF tokens | Restricted | worked out from the session on each request; never stored |
+| Names and email addresses (`users.display_name`, `users.email`) | Confidential | `users` |
+| Shifts, their notes, and who works them | Confidential | `shifts` |
+| Time-off requests, their reasons, review comments, and coverage offers | Confidential | `time_off_requests`, `coverage_offers`, `approval_requests`, `approval_decisions` |
+| Announcements and who read them | Confidential | `announcements`, `announcement_reads` |
+| Reporting lines and which roles each person holds | Confidential (they name people) | `reporting_lines`, `role_assignments`, `team_members` |
+| Approval requests and decisions | Confidential | `approval_requests`, `approval_decisions` |
+| Audit log | Confidential | `audit_events`, `audit_chain_heads` |
+| Security events (address, route, a 200 character excerpt of attack-like input) | Confidential | `security_events`, `platform_security_events` |
+| Application log lines (request ID, address, person and company IDs) | Confidential | standard output of the API container |
+| Backups | Confidential (a copy of everything above; encrypted) | the `backups` volume |
+| Departments, teams, their time zones | Internal | `departments`, `teams` |
+| Roles and what they grant | Internal | `roles`, `role_permissions` |
+| Company settings and department settings | Internal | `company_settings`, `department_settings` |
+| Company name and time zone | Internal | `companies` |
+| The permission list (codes and descriptions) | Internal | `permissions` (the same for every company) |
+| The frontend's pages, scripts, styles, and logos; the health check; the error format | Public | the frontend image; `GET /api/health` |
+| API documentation | Internal (served only outside production) | `create_app()` in `app/main.py` |
+| Source code and documentation | Public | the public repositories (no secrets in them: the secret scan in CI) |
+
+## Rules for each level
+
+### Restricted
+
+- **Storage:** keys and database passwords live only in the environment, never in the database, the repository, an image, or a log. The code has no default for any of them, so a missing one stops the API (or the one action that needs it) instead of falling back to a weak value (`app/core/config.py`). Passwords are stored only as Argon2id hashes; tokens only as SHA-256 hashes, so a copy of the database signs nobody in.
+- **In transit:** only over HTTPS once hosted (HSTS, frontend `nginx/nginx.conf`); the session cookie is `Secure`, `HttpOnly`, `SameSite=Strict`.
+- **Logs:** never, in any log. The application log writes no request bodies, headers, or cookies; the audit log refuses an entry that holds a password, token, secret, or hash (`_check_details()`); detection never collects headers, skips credential routes, and leaves out secret-named fields (DE3).
+- **Caching:** never cached: every API answer is `Cache-Control: no-store`, and no answer contains a password hash or token hash (test below).
+- **Kept:** keys until rotated (see the [key lifecycle](security-controls.md#key-lifecycle)); sessions at most 30 days or 1 hour idle; links 48 hours or until used; a password hash until the password changes. Expired rows are removed (finding #217 is open: see the last section).
+- **Access:** nobody through the API, ever. Keys: the two teammates who run the system, through the machine's `.env`. Database passwords: each to the one service that uses it (the API never gets the migrations or backup password).
+
+### Confidential
+
+- **Storage:** in the database, in company-owned tables that the company filter covers on every query (`app/tenancy/filter.py`), so one company's people are never another's. Backups are encrypted to the backup certificate before they leave MySQL.
+- **In transit:** as Restricted.
+- **Logs:** the application log may hold IDs (request, person, company) and the sender's address, but never a name, an email, or anything a person typed ([decision 0035](https://github.com/workforce-ops-app/.github/blob/main/docs/decisions/0035-logging-unexpected-errors.md)). The audit log records who did what to which record, with the names of changed fields but never free text (shift notes, announcement text, time-off reasons and comments). A security event may hold a 200 character excerpt of attack-like input, because that is what the security page must show.
+- **Caching:** never cached by browsers or proxies (`no-store`); the frontend keeps nothing in browser storage.
+- **Kept:** while the company uses the service; deactivating a person keeps their records, so past shifts and the audit log stay whole. Security events 1 year. The audit log forever (it is the evidence). Backups 30 days daily and 92 days weekly. Application log lines until the container is removed (hosting will set a limit).
+- **Access:** only people whose role reaches the record, checked by `authorize()` and `scope_filter()` on every request (`app/authz/check.py`); another company's record answers 404 like a missing one. Security events need `security.view`; the audit log is not readable through the API yet (`audit.view`, Phase 4). Shown by the frontend as text, never as HTML.
+
+### Internal
+
+- **Storage, transit, caching:** as Confidential (the same tables, filter, and `no-store`).
+- **Logs:** IDs only; changes to roles, settings, departments, and teams are audited with the names of what changed.
+- **Kept:** while the company uses the service; archived rather than deleted, so old records still make sense.
+- **Access:** anyone in the company whose role covers the record (for example `role.view` for roles, `org.manage` for changing departments); never another company.
+
+### Public
+
+- No rules beyond keeping secrets out of it: the frontend image holds no keys, and the repositories are scanned for secrets on every pull request.
+
+## Checked against the code
+
+Each rule above, and where the code follows it. Tests are in `tests/security/` unless another folder is named.
+
+| Rule | Followed by | Test |
+|---|---|---|
+| Keys and passwords only in the environment, no defaults | `app/core/config.py` (`SecretStr`, no default); the API refuses to start without `CSRF_KEY` or with the audit key's value (`app/main.py`); Compose refuses to start without each (the `:?` checks in `docker-compose.yml`) | `tests/unit/test_main.py::test_the_api_does_not_start_without_a_csrf_key`, `test_the_csrf_key_must_differ_from_the_audit_key`; the secret scan in CI |
+| Passwords as Argon2id, tokens as SHA-256 | `app/auth/passwords.py`, `new_token()` in `app/auth/sessions.py`, `app/auth/links.py` | `test_password_rules.py::test_the_stored_hash_never_contains_the_password`, `test_sign_in.py::test_no_answer_contains_a_password_hash_or_token_hash` |
+| Restricted data never logged | `app/core/logging.py`, `_check_details()` in `app/audit/record.py`, `collect()` in `app/modules/security/layer.py` | `test_audit_log.py::test_no_entry_can_contain_a_password_token_or_hash`, `test_detection_layer.py::test_headers_are_never_collected`, `test_secret_named_fields_are_left_out_at_any_depth`, `test_refusal_logging.py` (no secrets in refusal lines) |
+| Never cached | `app/core/caching.py` | `test_no_store.py` |
+| Company filter on Confidential and Internal data | `app/tenancy/filter.py` | `test_cross_company.py`, including `test_every_model_with_company_id_is_covered_by_the_filter` |
+| Access by role and scope | `app/authz/check.py` | `test_authorization.py` and each feature's tests ([security controls](security-controls.md#permissions-and-scopes)) |
+| Free text never in the audit log | each service records field names only | `test_time_off.py::test_the_reason_is_kept_as_plain_text`, `tests/unit/test_shifts_api.py::test_changing_assigning_opening_and_cancelling` |
+| Names and emails never in the application log | `app/auth/sessions.py` logs unknown sign-ins without the email; error lines carry the type and `error_id`, not the message, outside development | `tests/unit/test_errors.py`, `test_refusal_logging.py` |
+| Backups encrypted, private key off the machine | `docker/backup/backup.sh` | `tests/unit/test_backup_script.py`; the restore drill |
+| Sessions and links removed once they end | **partly:** removed when that person signs in, signs out, is deactivated, or gets a new link; rows of someone who never returns stay | **finding #217** (low: only hashes of tokens that no longer work) |
+| Security events kept 1 year | the cleanup in `app/modules/security/writer.py` | **finding #151** (the cleanup command cannot run in the API image yet) |
+
+### Known limits
+
+- **No erasure of one person's data.** A deactivated person's name, email, and records stay while the company uses the service, because the audit log and past schedules refer to them. Removing a whole company (and so its people) is not built. A real service would need a retention period after a company leaves; the course project keeps this as a known limit.
+- **Application log retention** is "until the container is removed" until there is hosting. The lines hold addresses and IDs, so hosting must set a limit (for example 30 days).

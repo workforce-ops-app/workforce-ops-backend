@@ -5,7 +5,8 @@
 | Document | Status |
 |---|---|
 | [Threat model](threat-model.md) (data flows, attacker profiles, STRIDE threats and protections) | design, core tier |
-| [Security controls](security-controls.md) (every protection, where it lives in the code, and its test; keys, algorithms, and logs) | current for the midterm backend |
+| [Security controls](security-controls.md) (every protection, where it lives in the code, and its test; keys, algorithms, the key lifecycle, and logs) | current for the midterm backend; key lifecycle added (#93) |
+| [Data classification](data-classification.md) (four protection levels, what data is at each, the rules for each level, checked against the code) | current (#93) |
 | [Midterm audit](audit-midterm.md) (the backend checked against OWASP ASVS 5.0 Level 2, with its findings) | done 2026-10-12; batch shift changes checked when they merge |
 | [Final audit: the outside attacker](audit-external.md) (profile P1 against every endpoint and page, with ZAP, sqlmap, and Burp Suite; #119) | prepared; run by both teammates on `review/integration` |
 | [Final audit: the inside attacker](audit-internal.md) (profiles P2 and P3 with the demo accounts, every endpoint by account; #118) | prepared; run by both teammates on `review/integration` |
