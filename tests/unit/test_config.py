@@ -19,6 +19,7 @@ def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         "DATABASE_PASSWORD",
         "MIGRATIONS_DATABASE_URL",
         "MIGRATIONS_DATABASE_PASSWORD",
+        "AUDIT_PREVIOUS_KEYS",
     ):
         monkeypatch.delenv(name, raising=False)
     get_settings.cache_clear()
@@ -125,3 +126,32 @@ def test_migrations_without_their_own_url_use_database_url(
     settings = get_settings()
 
     assert settings.migrations_sqlalchemy_url == settings.sqlalchemy_url
+
+
+# AUDIT_PREVIOUS_KEYS (review of #218): Docker Compose always passes it on, as an empty
+# value until the audit key is first rotated, so empty must mean "none" rather than stop
+# the API; a value that is set must be a JSON object of key ID to key.
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_an_empty_previous_keys_value_means_none(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "mysql+pymysql://app@db:3306/workforce_ops")
+    monkeypatch.setenv("AUDIT_PREVIOUS_KEYS", value)
+    assert get_settings().audit_previous_keys == {}
+
+
+def test_previous_keys_are_read_by_id_and_kept_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "mysql+pymysql://app@db:3306/workforce_ops")
+    monkeypatch.setenv("AUDIT_PREVIOUS_KEYS", '{"prod-1": "the old key"}')
+    keys = get_settings().audit_previous_keys
+    assert keys["prod-1"].get_secret_value() == "the old key"
+    assert "the old key" not in repr(keys)  # hidden when printed or logged
+
+
+def test_previous_keys_that_are_not_json_stop_startup(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "mysql+pymysql://app@db:3306/workforce_ops")
+    monkeypatch.setenv("AUDIT_PREVIOUS_KEYS", "prod-1=the old key")
+    with pytest.raises(ValidationError):
+        get_settings()

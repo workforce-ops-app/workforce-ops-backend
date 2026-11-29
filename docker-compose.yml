@@ -58,6 +58,10 @@ services:
       # without a key every such action would fail.
       AUDIT_SIGNING_KEY: ${AUDIT_SIGNING_KEY:?set AUDIT_SIGNING_KEY in .env}
       AUDIT_KEY_ID: ${AUDIT_KEY_ID:-local-1}
+      # Keys used before the current one, as JSON by key ID, so entries they signed can
+      # still be verified after a rotation (docs/operations/rotate-secrets.md). Empty
+      # until the key is first rotated (review of #218: it was not passed on before).
+      AUDIT_PREVIOUS_KEYS: ${AUDIT_PREVIOUS_KEYS:-}
       # The key behind CSRF tokens; the API does not start without it.
       CSRF_KEY: ${CSRF_KEY:?set CSRF_KEY in .env}
       # The address browsers use: the frontend's nginx, which serves the pages and passes

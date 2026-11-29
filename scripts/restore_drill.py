@@ -19,6 +19,16 @@ uses its own containers, network, volume, and keys, all removed afterwards):
 
 Prints the times of each run as a table row for the runbook's drill record. Exits 1 if a
 run's restored database is not the database at T.
+
+    uv run python scripts/restore_drill.py --rotate
+
+The key rotation drill instead (docs/operations/rotate-secrets.md, review of #218): a full
+backup and change A0 under the old key pair, a moment T0, the binary log shipped; then the
+key pair is rotated, change A is made, a moment T, change B, and the binary log is shipped
+under the new key. Three restores follow: to T with a folder holding both private keys
+(A0 and A, not B); to T without the old key (refused before anything is written); and to
+T0 with the old key alone (A0 only: the files after T0, which only the new key reads, are
+never opened). Every restore's audit chains must verify.
 """
 
 import argparse
@@ -43,6 +53,8 @@ BACKUP_IMAGE = "workforce-ops-backup:drill"
 DATABASE = "workforce_ops"
 # The timed phases of a restore, in order, and the total of all of them.
 PHASES = ("new server", "restore", "migrate", "verify", "total")
+# The number of tables in the drill's database (a fixed query: no input reaches it).
+COUNT_TABLES = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'workforce_ops'"
 
 
 # --- Small helpers ---------------------------------------------------------------------
@@ -65,9 +77,9 @@ def _free_port() -> int:
         return int(probe.getsockname()[1])
 
 
-def _make_keys(folder: Path) -> None:
+def _make_keys(folder: Path, key_name: str = "backup-key.pem") -> None:
     """A throwaway key pair, as the runbook makes the real one: the certificate (public)
-    for the backup tool, the private key for the restore."""
+    for the backup tool, the private key (named key_name) for the restore."""
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
@@ -87,7 +99,7 @@ def _make_keys(folder: Path) -> None:
         .sign(key, hashes.SHA256())
     )
     (folder / "backup-cert.pem").write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
-    (folder / "backup-key.pem").write_bytes(
+    (folder / key_name).write_bytes(
         key.private_bytes(
             serialization.Encoding.PEM,
             serialization.PrivateFormat.PKCS8,
@@ -384,11 +396,135 @@ def drill(number: int, bulk: int) -> dict[str, object]:
         shutil.rmtree(keys, ignore_errors=True)
 
 
+def drill_rotation() -> list[str]:
+    """The key rotation drill (see the top of this file). Returns its problems, if any."""
+    tag = secrets.token_hex(4)
+    network, volume = f"wfo-rotate-{tag}", f"wfo-rotate-backups-{tag}"
+    backup_password, audit_key = secrets.token_hex(16), secrets.token_urlsafe(32)
+    # The old pair, the new pair, and the folder a restore gets: both private keys.
+    old_keys = Path(tempfile.mkdtemp(prefix="wfo-rotate-old-"))
+    new_keys = Path(tempfile.mkdtemp(prefix="wfo-rotate-new-"))
+    both = Path(tempfile.mkdtemp(prefix="wfo-rotate-both-"))
+    old_only = Path(tempfile.mkdtemp(prefix="wfo-rotate-oldonly-"))
+    new_only = Path(tempfile.mkdtemp(prefix="wfo-rotate-newonly-"))
+    containers: list[str] = []
+    problems: list[str] = []
+    _docker("network", "create", network)
+    _docker("volume", "create", volume)
+    try:
+        _make_keys(old_keys, "old.pem")
+        _make_keys(new_keys, "new.pem")
+        for folder, names in ((both, ("old", "new")), (old_only, ("old",)), (new_only, ("new",))):
+            for name in names:
+                source_folder = old_keys if name == "old" else new_keys
+                (folder / f"{name}.pem").write_bytes((source_folder / f"{name}.pem").read_bytes())
+        source_env = {
+            "MYSQL_HOST": f"wfo-rotate-source-{tag}",
+            "MYSQL_DATABASE": DATABASE,
+            "MYSQL_BACKUP_PASSWORD": backup_password,
+        }
+        marker = ("scripts/restore_drill.py", "--step", "marker")
+
+        def moment_now() -> datetime:
+            """A moment two seconds ahead, waited past, so earlier changes are before it."""
+            moment = datetime.now(UTC).replace(microsecond=0) + timedelta(seconds=2)
+            while datetime.now(UTC) < moment + timedelta(seconds=1):
+                time.sleep(0.1)
+            return moment
+
+        # 1. The source, migrated, with the demo data; a full backup and change A0 under
+        #    the old key, the moment T0, and the binary log shipped under the old key.
+        source = Server(network, source_env["MYSQL_HOST"], backup_password)
+        containers.append(source.name)
+        source.wait_until_ready()
+        tools = source.environment(audit_key)
+        _tool(tools, "-m", "alembic", "upgrade", "head")
+        _tool(tools, "-m", "scripts.seed_demo")
+        _backup_tool(network, volume, old_keys, ["full"], source_env)
+        _tool(tools, *marker, "A0")
+        before = moment_now()
+        _backup_tool(network, volume, old_keys, ["binlogs"], source_env)
+
+        # 2. The rotation: from now on the backup tool encrypts to the new certificate.
+        #    Change A, the moment T, change B, and the binary log under the new key.
+        _tool(tools, *marker, "A")
+        moment = moment_now()
+        _tool(tools, *marker, "B")
+        _backup_tool(network, volume, new_keys, ["binlogs"], source_env)
+
+        # 3. The disaster.
+        _docker("rm", "--force", "--volumes", source.name)
+        containers.remove(source.name)
+
+        def restore_into(keys: Path, until: datetime, expect_markers: list[str] | None) -> None:
+            """Restore into a new server with these private keys, then check it. With
+            expect_markers None, the restore must be refused with nothing written."""
+            target = Server(network, f"wfo-rotate-target-{secrets.token_hex(3)}", backup_password)
+            containers.append(target.name)
+            target.wait_until_ready()
+            stamp = until.strftime("%Y-%m-%d %H:%M:%S")
+            env = {
+                **source_env,
+                "RESTORE_HOST": target.name,
+                "RESTORE_PASSWORD": target.root,
+                "BACKUP_KEY": "/run/backup",  # the folder: every *.pem in it is tried
+            }
+            try:
+                _backup_tool(network, volume, keys, ["restore", "--until", stamp], env)
+                refused = ""
+            except RuntimeError as error:
+                refused = str(error)
+            label = f"restore to {stamp} with {sorted(p.name for p in keys.glob('*.pem'))}"
+            if expect_markers is None:
+                # How many tables the refused restore left: none. The root password goes
+                # in through the environment, never on the command line.
+                tables = _docker(
+                    "exec", "--env", f"MYSQL_PWD={target.root}", target.name,
+                    "mysql", "-uroot", "-N", "-e", COUNT_TABLES,
+                ).stdout.split()[-1]  # fmt: skip
+                if "none of the private keys can read" not in refused:
+                    problems.append(f"{label}: not refused as expected: {refused or 'it ran'}")
+                elif tables != "0":
+                    problems.append(f"{label}: refused, but {tables} tables were written")
+            elif refused:
+                problems.append(f"{label}: failed: {refused}")
+            else:
+                target_tools = target.environment(audit_key)
+                _tool(target_tools, "-m", "alembic", "upgrade", "head")
+                state = _tool(target_tools, "scripts/restore_drill.py", "--step", "state")
+                found = json.loads(state)
+                verified = _tool(target_tools, "-m", "app.jobs.verify_audit_log")
+                if found["markers"] != expect_markers:
+                    problems.append(f"{label}: markers {found['markers']}, wanted {expect_markers}")
+                if not re.search(r"checked \d+ audit chains: 0 failed", verified):
+                    problems.append(f"{label}: audit chains: {verified.strip()}")
+                print(f"{label}: markers {found['markers']}; {verified.strip()}", flush=True)
+            _docker("rm", "--force", "--volumes", target.name, check=False)
+            containers.remove(target.name)
+
+        # 4. Across the rotation, with both keys; without the old key (refused); and to
+        #    before the rotation with the old key alone.
+        restore_into(both, moment, ["A0", "A"])
+        restore_into(new_only, moment, None)
+        restore_into(old_only, before, ["A0"])
+        return problems
+    finally:
+        for name in containers:
+            _docker("rm", "--force", "--volumes", name, check=False)
+        _docker("volume", "rm", "--force", volume, check=False)
+        _docker("network", "rm", network, check=False)
+        for folder in (old_keys, new_keys, both, old_only, new_only):
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument(
         "--bulk", type=int, default=0, help="extra signed audit entries to back up and restore"
+    )
+    parser.add_argument(
+        "--rotate", action="store_true", help="the key rotation drill instead (rotate-secrets.md)"
     )
     parser.add_argument("--step", nargs="*", help=argparse.SUPPRESS)  # used by drill() itself
     options = parser.parse_args(arguments)
@@ -404,6 +540,10 @@ def main(arguments: list[str]) -> int:
 
     # The backup image, built from this checkout.
     _docker("build", "--quiet", "--tag", BACKUP_IMAGE, str(BACKUP_CONTEXT))
+    if options.rotate:
+        problems = drill_rotation()
+        print("key rotation drill: " + ("FAILED: " + "; ".join(problems) if problems else "passed"))
+        return 1 if problems else 0
     results = []
     for number in range(1, options.runs + 1):
         print(f"run {number} of {options.runs}...", flush=True)
