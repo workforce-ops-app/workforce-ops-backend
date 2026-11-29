@@ -4483,6 +4483,47 @@ def _grant_problems(app_url: str) -> list[str]:
     return problems
 
 
+def _query_time_limit_problems(app_url: str) -> list[str]:
+    """The API's reads stop at QUERY_TIME_LIMIT_MS on MySQL, and the nightly audit check's
+    do not (#94, app/db/session.py). SQLite has no such setting, so only MySQL shows it.
+
+    Each engine is made the way get_engine() makes it, with the same connect hook, and
+    asked for its limit; then a read that would take longer than the limit (SLEEP) must
+    come back once the limit is reached, which MySQL reports by SLEEP returning 1.
+    """
+    from sqlalchemy import event
+
+    from app.db.session import QUERY_TIME_LIMIT_MS, _limit_reads
+
+    problems = []
+    limited = create_engine(app_url)
+    event.listen(limited, "connect", _limit_reads)
+    unlimited = create_engine(app_url)
+    try:
+        with limited.connect() as connection:
+            value = connection.execute(text("SELECT @@SESSION.max_execution_time")).scalar_one()
+            if value != QUERY_TIME_LIMIT_MS:
+                problems.append(
+                    f"API reads: max_execution_time is {value}, not {QUERY_TIME_LIMIT_MS}"
+                )
+            seconds = QUERY_TIME_LIMIT_MS / 1000
+            started = time.monotonic()
+            interrupted = connection.execute(text(f"SELECT SLEEP({seconds + 3})")).scalar_one()
+            took = time.monotonic() - started
+            if interrupted != 1 or took > seconds + 1.5:
+                problems.append(
+                    f"a {seconds + 3} s read was not stopped at the limit ({took:.1f} s)"
+                )
+        with unlimited.connect() as connection:
+            value = connection.execute(text("SELECT @@SESSION.max_execution_time")).scalar_one()
+            if value != 0:
+                problems.append(f"the nightly audit check's reads are limited too ({value} ms)")
+    finally:
+        limited.dispose()
+        unlimited.dispose()
+    return problems
+
+
 def _existing_company_problems(url: str, config: Config) -> list[str]:
     """A company made before announcements can post after the upgrade; return what failed.
 
@@ -4629,6 +4670,7 @@ def main() -> int:
         differences = _differences_from_models(url)
         rule_problems = _database_rule_problems(url) + upgrade_problems + race_problems
         rule_problems += _strict_mode_problems([url, app_url])
+        rule_problems += _query_time_limit_problems(app_url)
         # Last, as a refused change that got through could leave the database broken.
         if app_url != url:
             rule_problems += _grant_problems(app_url)

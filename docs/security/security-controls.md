@@ -61,7 +61,8 @@ Tests are in `tests/security/` unless another folder is named.
 | Sensitive actions need the password entered in this session within 5 minutes; a re-entry counts only in its own session | S2 | `require_reauth()` in `app/auth/reauth.py`; `holds_admin_level()` in `app/authz/check.py` decides whether deactivating someone, or creating a setup or reset link for them, is sensitive | `test_reauth_api.py::test_sensitive_actions_need_a_reentry_in_the_last_five_minutes`, `test_reauth.py::test_a_reentry_counts_only_in_its_own_session`, `test_users_api.py::test_deactivating_an_admin_level_holder_needs_the_password_again`, `test_a_custom_role_with_an_admin_level_permission_counts_too`, `test_deactivating_an_ordinary_employee_needs_no_reentry`, `test_password_links.py::test_a_link_for_an_administrator_needs_the_password_entered_again`, `test_a_link_for_someone_without_admin_rights_needs_no_reentry` |
 | Changing your password needs the current one, ends every session, and rotates this browser's token without extending it | S2, S3 | `change_password()` in `app/auth/reauth.py` | `test_reauth.py::test_a_copied_cookie_stops_working_when_the_password_changes`, `test_a_session_alone_cannot_change_the_password`, `test_reauth_api.py::test_changing_the_password_signs_out_every_other_browser` |
 | Lockouts at 5, 10, and 15+ wrong passwords (15 min, 30 min, 1 hour, never longer), reset by success or a day without failures; no password is tried while locked; re-entry failures count too; parallel guesses are each counted | S1, D1 | `app/auth/limits.py`, `_check_and_start()` in `app/auth/sessions.py`, `app/auth/reauth.py` | `test_lockouts.py` (AU2), `test_limits.py`, `check_migrations.py` (`_lockout_race_problems`) |
-| 20 sign-in attempts a minute per address (link redemptions count too, and sign-up requests once sign-up is built), 300 requests a minute per session, then 429 with `Retry-After`; a made-up `X-Forwarded-For` changes nothing | S1, D1 | `RateLimit` in `app/auth/limits.py`; `FORWARDED_ALLOW_IPS` in `docker-compose.yml` | `test_lockouts.py::test_twenty_sign_in_attempts_a_minute_from_one_address`, `test_a_made_up_forwarded_header_does_not_escape_the_limit`, `test_a_session_may_make_300_requests_a_minute`, `test_password_links.py::test_twenty_tries_a_minute_from_one_address` |
+| 20 sign-in attempts a minute per address (link redemptions count too, and sign-up requests once sign-up is built), 300 requests a minute per session and 600 per person over all their sessions (#94), then 429 with `Retry-After`; a made-up `X-Forwarded-For` changes nothing | S1, D1 | `RateLimit` in `app/auth/limits.py`; `FORWARDED_ALLOW_IPS` in `docker-compose.yml` | `test_lockouts.py::test_twenty_sign_in_attempts_a_minute_from_one_address`, `test_a_made_up_forwarded_header_does_not_escape_the_limit`, `test_a_session_may_make_300_requests_a_minute`, `test_a_person_may_make_600_requests_a_minute_over_all_sessions`, `test_password_links.py::test_twenty_tries_a_minute_from_one_address` |
+| At most 10 open sessions per account; the 11th sign-in ends the least recently used, never refuses (#94) | S2, D1 | `MAX_SESSIONS`, step 6b of `sign_in()` in `app/auth/sessions.py` | `test_lockouts.py::test_an_account_has_at_most_10_sessions_and_the_oldest_ends` |
 | Setup and reset links: random 256-bit token after the `#`, only its SHA-256 stored, 48 hours, works once, a newer link cancels the older; one answer for every link that does not work; the new password follows the company's minimum length; using one ends every session of the person | S5, I5 | `app/auth/links.py`, `app/modules/password_links/router.py` | `test_password_links.py` (AU7, AU8), `check_migrations.py` (`_link_race_problems`) |
 | Links only from someone with `user.manage` who is above the person, never for oneself | E3 | `create_link()` calls `authorize()` | `test_password_links.py::test_nobody_creates_a_link_for_themselves`, `test_an_administrator_creates_links_only_for_people_below_them` |
 
@@ -104,6 +105,32 @@ Tests are in `tests/security/` unless another folder is named.
 | On-demand check of one's own company's chain only, with `audit.verify`; a failure becomes a security event, shown on the security page, even when the head is damaged | T4, I1 | `POST /api/audit/verify`, `app/modules/audit_log/service.py` | `tests/security/test_audit_verify.py` |
 | Nightly check of every chain, and each head copied to the application log; a damaged chain never stops the others | T4, R2 | `app/jobs/verify_audit_log.py` (scheduled on the host, runs in the API image) | `test_audit_verify.py::test_the_nightly_check_covers_every_chain_and_copies_the_heads`, `test_the_nightly_check_reports_a_damaged_head_and_goes_on`, `test_a_chain_that_cannot_be_checked_fails_without_stopping_the_others`; `test_compose.py::test_the_nightly_audit_check_runs_in_the_api_image` |
 | Separate database users: the application user may only read and write data, per table, and only add to the audit log; the migrations user changes the structure and is never given to the API | T4, R2, D3, P4 | `app/db/grants.py`, `migrations/env.py`, `docker/mysql/init/01-users.sh`, the `migrate` tool in `docker-compose.yml` | `check_migrations.py` (`_grant_problems`), `tests/unit/test_grants.py`, `tests/integration/test_compose.py` |
+
+### Limits on use
+
+Every limit on how much one person, one request, or the whole application may use, and the functions that cost the most (ASVS V2.1.3, V7.1.2, V15.1.3; audit finding A3, #94). A limit reached answers 429 or 422, except the read time limit, which fails the request (500): a read that slow is a bug or an attack.
+
+| Limit | Value | Where | Test |
+|---|---|---|---|
+| Requests per session | 300 a minute | `requests_per_session` in `app/auth/limits.py` | `test_lockouts.py::test_a_session_may_make_300_requests_a_minute` |
+| Requests per person, all sessions together | 600 a minute | `requests_per_person` in `app/auth/limits.py`, counted in `signed_in()` | `test_lockouts.py::test_a_person_may_make_600_requests_a_minute_over_all_sessions` |
+| Sign-in attempts and link redemptions per address | 20 a minute | `sign_in_per_address` | `test_lockouts.py::test_twenty_sign_in_attempts_a_minute_from_one_address` |
+| Company sign-ups | 5 an hour per address; 200 an hour on the platform | `sign_up_per_address`; `app/modules/sign_up` | `test_sign_up.py` |
+| Open sessions per account | 10 (the least recently used ends) | `MAX_SESSIONS` in `app/auth/sessions.py` | `test_lockouts.py::test_an_account_has_at_most_10_sessions_and_the_oldest_ends` |
+| Items per list request | at most 200 | `Query(le=200)` on every list | each list's tests |
+| Days per shift list request | 31 | `MAX_DAYS` in `app/modules/schedules/service.py` | `tests/unit/test_shifts_api.py` |
+| Password field | 1,024 characters, refused before hashing | `Field(max_length=1024)` | `tests/unit/test_password_field_limits.py` |
+| Time one read may take | 5 seconds; the nightly audit check has none | `QUERY_TIME_LIMIT_MS` in `app/db/session.py` (MySQL `max_execution_time`, SELECT only) | `_query_time_limit_problems` in `scripts/check_migrations.py`, on MySQL |
+| Detection queue | 200 request copies, then dropped and counted | `app/modules/security/worker.py` | `test_detection_layer.py::test_a_full_queue_never_slows_a_request` |
+| Rate limit memory | 100,000 keys per window, then one shared count | `RateLimit.max_keys` in `app/auth/limits.py` | the rate limit tests |
+
+**The most expensive functions:**
+- **Password hashing** (Argon2id, 64 MiB, about half a second per check) at sign-in, re-entry, password change, and link redemption. Guarded by the per-address limit, the lockouts, the 1,024-character cap, and the session and person limits.
+- **List reads** (shifts, people, announcements, approvals, time off). Guarded by paging (200), the 31-day range, the indexes, and the read time limit.
+- **The nightly audit check**, which reads every chain from the start. It runs outside requests, once a night.
+- **Backups**, run by their own container on a schedule.
+
+The counts are kept in the API process's memory, which is how the application runs (one process); several servers would need a shared store (decision 0012).
 
 ## Cryptography
 

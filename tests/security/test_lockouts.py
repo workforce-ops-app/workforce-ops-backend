@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.audit.models import AuditEvent
+from app.auth.models import UserSession
 from app.db.base import utcnow
 from app.modules.org.models import User
 from tests.session_data import BASE_URL, PASSWORD, SignInSetup, email, signin
@@ -25,7 +26,11 @@ def one_minute(signin: SignInSetup) -> None:
     take about half a second each (Argon2id), so a test with many of them could otherwise
     cross into the next minute, where every count starts again."""
     limits = signin.client.app.state.limits  # type: ignore[attr-defined]
-    for limit in (limits.sign_in_per_address, limits.requests_per_session):
+    for limit in (
+        limits.sign_in_per_address,
+        limits.requests_per_session,
+        limits.requests_per_person,
+    ):
         limit.clock = lambda: 6_000_030.0  # half a minute into some minute
 
 
@@ -198,3 +203,47 @@ def test_a_session_may_make_300_requests_a_minute(signin: SignInSetup) -> None:
     other = _from(signin, "192.0.2.40")
     assert signin.sign_in(other, email(signin, "a_ana")) == 201
     assert other.get("/api/sessions/current").status_code == 200
+
+
+# --- Limits per person (#94) -------------------------------------------------------------
+
+
+def test_a_person_may_make_600_requests_a_minute_over_all_sessions(signin: SignInSetup) -> None:
+    """Signing in again must not raise the limit: two sessions use up the person's 600, so
+    a third session's first request is already refused, although it sent nothing yet."""
+    browsers = [_from(signin, f"192.0.2.{50 + n}") for n in range(3)]
+    for browser in browsers:
+        assert signin.sign_in(browser, email(signin, "a_ana")) == 201
+    first, second, third = browsers
+    for browser in (first, second):
+        statuses = [browser.get("/api/sessions/current").status_code for _ in range(300)]
+        assert statuses == [200] * 300
+    refused = third.get("/api/sessions/current")
+    assert refused.status_code == 429 and int(refused.headers["Retry-After"]) >= 1
+    # Another person is not slowed by it.
+    other = _from(signin, "192.0.2.60")
+    assert signin.sign_in(other, email(signin, "b_ana")) == 201
+    assert other.get("/api/sessions/current").status_code == 200
+
+
+def test_an_account_has_at_most_10_sessions_and_the_oldest_ends(signin: SignInSetup) -> None:
+    """The 11th sign-in ends the least recently used session instead of being refused, so
+    nobody can keep the real person out by filling the slots."""
+    browsers = [_from(signin, "192.0.2.70") for _ in range(11)]
+    for browser in browsers[:10]:
+        assert signin.sign_in(browser, email(signin, "a_ana")) == 201
+    # Use them all again except the first, which becomes the least recently used.
+    with signin.session_for(signin.company_a) as db:
+        rows = list(
+            db.scalars(select(UserSession).where(UserSession.user_id == signin.people["a_ana"]))
+        )
+        assert len(rows) == 10
+        for number, row in enumerate(sorted(rows, key=lambda r: r.created_at)):
+            row.last_seen_at = utcnow() - timedelta(minutes=30 - number)
+        db.commit()
+    assert signin.sign_in(browsers[10], email(signin, "a_ana")) == 201
+    statuses = [browser.get("/api/sessions/current").status_code for browser in browsers]
+    assert statuses == [401] + [200] * 10
+    with signin.session_for(signin.company_a) as db:
+        left = db.scalars(select(UserSession).where(UserSession.user_id == signin.people["a_ana"]))
+        assert len(list(left)) == 10

@@ -52,6 +52,10 @@ COOKIE_NAME = "__Host-session"
 # The two time limits (decision 0027); companies may shorten them later (0025).
 IDLE_TIMEOUT = timedelta(hours=1)
 MAX_LENGTH = timedelta(days=30)
+# The most sessions one account may have open at once (#94). A new sign-in past it ends
+# the least recently used one instead of being refused: refusing would let someone who
+# knows the password keep the real person out by filling the slots.
+MAX_SESSIONS = 10
 # last_seen_at is written at most this often, so most requests need no write at all.
 SEEN_EVERY = timedelta(minutes=1)
 
@@ -201,6 +205,21 @@ def _check_and_start(db: Session, email: str, password: str) -> SignedIn | None:
             (UserSession.expires_at <= now) | (UserSession.last_seen_at <= now - IDLE_TIMEOUT),
         )
     )
+
+    # 6b. At most MAX_SESSIONS open at once (#94): past it, end the least recently used,
+    #     so this sign-in makes it exactly MAX_SESSIONS. The person's row is locked
+    #     (step 2), so two sign-ins at the same moment take turns here and cannot both
+    #     see room for one more.
+    open_ids = list(
+        db.scalars(
+            select(UserSession.id)
+            .where(UserSession.user_id == user.id)
+            .order_by(UserSession.last_seen_at, UserSession.id)
+        )
+    )
+    oldest = open_ids[: max(0, len(open_ids) - MAX_SESSIONS + 1)]
+    if oldest:
+        db.execute(delete(UserSession).where(UserSession.id.in_(oldest)))
 
     # 7. A brand-new session with a brand-new token: a token from before sign-in (planted
     #    by an attacker, for example) never becomes a signed-in session (session fixation).
