@@ -319,7 +319,7 @@ def _row(event: Event, *, count: int, with_user: bool = False) -> dict:
 def remove_old_events(engine: Engine, now: datetime | None = None) -> tuple[int, int]:
     """Delete security events older than a year from both tables (data model, retention).
 
-    Run nightly by scripts/remove_old_security_events.py. Returns (company rows, platform
+    Run nightly by app/jobs/remove_old_security_events.py. Returns (company rows, platform
     rows) removed.
     """
     return repository.remove_events_before(engine, (now or utcnow()) - RETENTION)

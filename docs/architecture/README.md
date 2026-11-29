@@ -19,5 +19,5 @@ The backend is organized by feature module ([decision 0004](https://github.com/w
 | [Authentication and sessions](authentication.md) (passwords, sessions, CSRF, lockouts, one-time links, password re-entry) | design |
 | [Audit log](audit-log.md) (signed per-company chains) | design |
 | Detection (pattern-based detection of attack attempts) | design: [detection](../features/detection.md) ([0030](https://github.com/workforce-ops-app/.github/blob/main/docs/decisions/0030-security-study-method.md)) |
-| Background jobs (time-off review deadline, nightly audit verification, session and link cleanup) | to do: written with the first job (Phase 2) |
+| Background jobs (time-off review deadline, nightly audit verification, session and link cleanup) | partly: the nightly commands are in `app/jobs/` (audit verification, security events cleanup, session and link cleanup, #151, #217), scheduled on the host with cron; an in-application job runner is still to do |
 | [Glossary](glossary.md) | kept current with each page |

@@ -60,7 +60,7 @@ APP_RIGHTS: dict[str, frozenset[str]] = {
     "shifts": DATA,
     "reporting_lines": DATA,
     # Security events are added and read, and removed after a year by the clean-up job
-    # (scripts/remove_old_security_events.py); never changed.
+    # (app/jobs/remove_old_security_events.py); never changed.
     "security_events": frozenset({"SELECT", "INSERT", "DELETE"}),
     "platform_security_events": frozenset({"SELECT", "INSERT", "DELETE"}),
     # A company's chosen settings (app/settings/): added the first time a setting is
@@ -69,8 +69,8 @@ APP_RIGHTS: dict[str, frozenset[str]] = {
     "company_settings": frozenset({"SELECT", "INSERT", "UPDATE"}),
     # Setup and reset links (app/auth/links.py): added when an administrator creates one,
     # read and locked (SELECT ... FOR UPDATE, which needs UPDATE) when it is redeemed,
-    # marked used (UPDATE), and deleted when a newer link for the person replaces it
-    # (DELETE). So all four.
+    # marked used (UPDATE), and deleted when a newer link for the person replaces it or
+    # once used or expired (DELETE, app/jobs/remove_ended_sign_ins.py). So all four.
     "one_time_tokens": DATA,
     # Approval requests (app/approvals/): added when someone asks, then changed in place
     # as they are decided, cancelled, or lapse (UPDATE; also needed to lock the row with
