@@ -1,7 +1,6 @@
 """Response shapes for approval requests (data-model.md, approval_requests)."""
 
 import uuid
-from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel
@@ -11,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.approvals.models import ApprovalDecision, ApprovalRequest
 from app.approvals.service import handler_for
 from app.authz.models import Role
+from app.core.moments import UtcMoment
 from app.modules.org.models import Department, Team, User
 
 
@@ -31,10 +31,10 @@ class ApprovalRequestOut(BaseModel):
     subject_user_id: uuid.UUID
     payload: dict[str, Any]  # what happens on approval (a role: role_id, scope_type, scope_id)
     required_approvals: int
-    review_by: datetime
+    review_by: UtcMoment
     not_reviewed: bool  # denied because nobody decided by review_by
-    created_at: datetime
-    decided_at: datetime | None
+    created_at: UtcMoment
+    decided_at: UtcMoment | None
     # Who may decide it now (empty once it is decided; never someone who already has),
     # worked out as for a decision; the interface shows "Sent for approval to ...".
     # Only people above the requester, so it shows them nobody they could not find out

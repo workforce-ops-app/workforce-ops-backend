@@ -1,9 +1,10 @@
 """Request and response shapes for setup and reset links (authentication.md)."""
 
-from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+from app.core.moments import UtcMoment
 
 
 class LinkCreated(BaseModel):
@@ -17,7 +18,7 @@ class LinkCreated(BaseModel):
     # https://<host>/set-password.html#token=<the token>
     link: str
     # When the link stops working, in UTC.
-    expires_at: datetime
+    expires_at: UtcMoment
 
 
 class RedeemRequest(BaseModel):
