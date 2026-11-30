@@ -13,6 +13,13 @@
 
 ## Findings
 
+A finding marked *already planned before the audit* was on the plan before the audit, which recorded it as missing; the report counts those apart from the weaknesses the audits discovered.
+
 | Finding | Found by | Threat | Severity | Issue | Fixed in |
 |---|---|---|---|---|---|
 | Compiled Python packages (libargon2, cffi, cryptography's OpenSSL, SQLAlchemy, MarkupSafe) installed from PyPI wheels built without stack canaries or FORTIFY_SOURCE, most with partial RELRO; now built in the image with them ([native hardening](native-hardening.md)) | `scripts/check_native_hardening.py` (#107) | E10 | low | #107 | #204 |
+| Refused requests were not logged: a 403, a cross-company 404, or a forged request left no trace, and log lines did not say who sent a request or from where (A1) | [midterm audit](audit-midterm.md) (#67): review against ASVS V16.2.1, V16.3.2, V16.3.3 | S4, I3 | medium | #92 | #212 |
+| Passwords of any length reached Argon2id, so huge passwords cost the server time and memory | midterm audit (#67): review against ASVS V6.3.1, V15.2.2 | D2 | medium | #85 | #211 |
+| No lockouts or rate limits on sign-in: passwords could be guessed without limit, and sign-in could be flooded (already planned before the audit) | midterm audit (#67): review against ASVS V6.3.1, V2.4.1, V15.2.2 | S1, D1 | high | #50 | #144 |
+| The application's database user could change the schema and edit the audit log (already planned before the audit) | midterm audit (#67): review against ASVS V13.2.2, V16.4.2 | T4, R2 | medium | #43 | #149 |
+| Nothing verified the audit log: changes were detectable but not detected (already planned before the audit) | midterm audit (#67): review against ASVS V16.4.2 | T4 | medium | #58 | #145 |
