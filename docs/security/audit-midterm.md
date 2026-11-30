@@ -27,14 +27,14 @@ Fixes are tracked as AU2 in workforce-ops-app/.github#56. A finding enters the [
 | Finding | Requirements | Severity | Fixed by |
 |---|---|---|---|
 | **A1** Refused requests are not logged: a 403, a cross-company 404, or a forged request leaves no trace, and application log lines do not say who sent a request or from where | V16.2.1, V16.3.2, V16.3.3 | medium: an attack in progress (probing IDs, forged requests) cannot be seen or investigated | #92 (fixed since: one log line per refusal, and every line names the request, person, and address; [security controls](security-controls.md)) |
-| **A2** Sensitive data has no protection levels, and the keys have no written lifecycle (creation, rotation, retirement) | V11.1.1, V14.1.1, V14.1.2, V14.2.4 | low: the protections exist, but nothing says which data needs which, or how a leaked key is replaced | #93 |
-| **A3** Limits on use are not defined: requests per person or overall, sessions per account, which functions are expensive, and query time limits | V2.1.3, V2.4.1, V7.1.2, V15.1.3 | low: a signed-in person can send unlimited requests and open unlimited sessions | #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) |
-| **A4** Sign-in uses a password only; ASVS Level 2 expects a second factor. Two-factor sign-in is a stretch item, so the deviation must be recorded | V6.3.3 | medium: a stolen password is enough to sign in | workforce-ops-app/.github#71 |
-| **A5** No time frames for fixing vulnerable dependencies, and no software bill of materials | V15.1.1, V15.1.2 | low: dependency checks run, but nothing says how fast a finding must be fixed | workforce-ops-app/.github#72 |
-| Sign-in has no lockouts or rate limits yet | V6.3.1, V2.4.1, V15.2.2 | high: passwords can be guessed without limit, and sign-in can be flooded | #50 (planned, Final demo milestone) |
+| **A2** Sensitive data has no protection levels, and the keys have no written lifecycle (creation, rotation, retirement) | V11.1.1, V14.1.1, V14.1.2, V14.2.4 | low: the protections exist, but nothing says which data needs which, or how a leaked key is replaced | #93 (fixed since: [data classification](data-classification.md) and the [key lifecycle](security-controls.md#key-lifecycle), #218) |
+| **A3** Limits on use are not defined: requests per person or overall, sessions per account, which functions are expensive, and query time limits | V2.1.3, V2.4.1, V7.1.2, V15.1.3 | low: a signed-in person can send unlimited requests and open unlimited sessions | #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) (fixed since: 600 requests a minute per person, 10 open sessions per account, a 5 s limit on reads, and the expensive functions listed; [limits on use](security-controls.md#limits-on-use), #222) |
+| **A4** Sign-in uses a password only; ASVS Level 2 expects a second factor. Two-factor sign-in is a stretch item, so the deviation must be recorded | V6.3.3 | medium: a stolen password is enough to sign in | workforce-ops-app/.github#71 (fixed since: the deviation is accepted, with the controls that make up for it, in decision [0040](https://github.com/workforce-ops-app/.github/blob/main/docs/decisions/0040-password-only-sign-in.md), workforce-ops-app/.github#134) |
+| **A5** No time frames for fixing vulnerable dependencies, and no software bill of materials | V15.1.1, V15.1.2 | low: dependency checks run, but nothing says how fast a finding must be fixed | workforce-ops-app/.github#72 (fixed since: fix time frames by severity and a CycloneDX SBOM from every CI run; [dependencies](https://github.com/workforce-ops-app/.github/blob/main/docs/contributing/dependencies.md#fixing-vulnerable-dependencies), workforce-ops-app/.github#135) |
+| Sign-in has no lockouts or rate limits yet | V6.3.1, V2.4.1, V15.2.2 | high: passwords can be guessed without limit, and sign-in can be flooded | #50 (fixed since: escalating lockouts per account and 20 sign-in attempts a minute per address; [authentication](../architecture/authentication.md#lockouts-and-rate-limits)) |
 | Oversized passwords reach the slow password hash | V6.3.1, V15.2.2 | medium: large requests cost the server time and memory | #85 (fixed since: every password field refuses more than 1024 characters before Argon2id; [security controls](security-controls.md)) |
-| The application's database user can change the schema and edit the audit log | V13.2.2, V16.4.2 | medium: a break-in through the application gets full control of the database | #43 (planned, Final demo milestone) |
-| Nothing verifies the audit log yet; changes are detectable but not detected | V16.4.2 | medium: tampering would go unnoticed until someone checks | #58 (planned, Final demo milestone) |
+| The application's database user can change the schema and edit the audit log | V13.2.2, V16.4.2 | medium: a break-in through the application gets full control of the database | #43 (fixed since: the application connects as a user that cannot change the schema and may only add audit entries; [security controls](security-controls.md#audit-log)) |
+| Nothing verifies the audit log yet; changes are detectable but not detected | V16.4.2 | medium: tampering would go unnoticed until someone checks | #58 (fixed since: a nightly job verifies every chain, and owners can check their own; [security controls](security-controls.md#audit-log)) |
 
 ## Deferred to hosting
 
@@ -113,7 +113,7 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 |---|---|---|---|---|
 | V2.1.1 | 1 | Input validation rules are documented | Pass | [schedules](../features/schedules.md), [authentication](../architecture/authentication.md) (passwords), and the request schemas |
 | V2.1.2 | 2 | Rules for combined fields are documented | Pass | A shift ends after it starts, lasts at most 12 hours, and is not in the past ([schedules](../features/schedules.md)) |
-| V2.1.3 | 2 | Business limits are documented per user and overall | **Fail** | Per-request limits are documented (31 days, 200 items, 12 hours); limits per person and across the application are only designed for sign-in. A3: #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) |
+| V2.1.3 | 2 | Business limits are documented per user and overall | **Fail** | Per-request limits are documented (31 days, 200 items, 12 hours); limits per person and across the application are only designed for sign-in. A3: #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) (since written: [limits on use](security-controls.md#limits-on-use), #222) |
 | V2.2.1 | 1 | Input is checked against expected values | Pass | Typed UUIDs, dates with offsets, lengths, `extra="forbid"` (`app/modules/schedules/schemas.py`) |
 | V2.2.2 | 1 | Validation happens on the server | Pass | All rules are in the service layer; the frontend's checks are convenience only |
 | V2.2.3 | 2 | Related fields are checked together | Pass | Start and end, the person's department or team, overlapping shifts (`app/modules/schedules/service.py`) |
@@ -121,7 +121,7 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 | V2.3.2 | 2 | Documented business limits are enforced | Pass | 12-hour shifts, no past shifts, no double booking, ended and cancelled shifts locked; `tests/unit/test_shifts_api.py` |
 | V2.3.3 | 2 | Business operations are transactions | Pass | Each action and its audit entry commit together or not at all (`app/audit/record.py`) |
 | V2.3.4 | 2 | Limited resources cannot be double-booked | Pass | The person's row is locked (`SELECT ... FOR UPDATE`) while overlaps are checked (`repository.person`) |
-| V2.4.1 | 2 | Anti-automation against excessive calls | **Fail** | No rate limits on any endpoint yet. Sign-in: #50; other endpoints: A3: #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) |
+| V2.4.1 | 2 | Anti-automation against excessive calls | **Fail** | No rate limits on any endpoint yet. Sign-in: #50; other endpoints: A3: #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) (both fixed since) |
 
 ### V3 Web Frontend Security
 
@@ -181,9 +181,9 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 | V6.2.10 | 2 | No forced password rotation | Pass | None ([authentication](../architecture/authentication.md)) |
 | V6.2.11 | 2 | Context-specific words are refused | Pass | `test_passwords_built_from_names_are_refused` |
 | V6.2.12 | 2 | New passwords are checked against breached passwords | Pass | The NCSC list is built from breach data; an offline list, not a live breach service |
-| V6.3.1 | 1 | Password guessing and credential stuffing are stopped | **Fail** | Not yet: lockouts and rate limits are designed but not built (#50); oversized passwords reached Argon2id then (#85, fixed since) |
+| V6.3.1 | 1 | Password guessing and credential stuffing are stopped | **Fail** | Not yet: lockouts and rate limits are designed but not built (#50, fixed since); oversized passwords reached Argon2id then (#85, fixed since) |
 | V6.3.2 | 1 | No default accounts | Pass | None; demo accounts exist only after the demo seed, which refuses production |
-| V6.3.3 | 2 | Multi-factor authentication (or a combination of factors) | **Fail** | Password only; two-factor sign-in is a stretch item ([0023](https://github.com/workforce-ops-app/.github/blob/main/docs/decisions/0023-feature-tiers-and-audit-schedule.md)). A4: workforce-ops-app/.github#71 |
+| V6.3.3 | 2 | Multi-factor authentication (or a combination of factors) | **Fail** | Password only; two-factor sign-in is a stretch item ([0023](https://github.com/workforce-ops-app/.github/blob/main/docs/decisions/0023-feature-tiers-and-audit-schedule.md)). A4: workforce-ops-app/.github#71 (since accepted as a recorded deviation: [0040](https://github.com/workforce-ops-app/.github/blob/main/docs/decisions/0040-password-only-sign-in.md)) |
 | V6.3.4 | 2 | No undocumented sign-in pathways | Pass | Only sign-in may read across companies; `tests/security/test_sign_in.py::test_only_sign_in_uses_the_cross_company_read` |
 | V6.4.1 | 1 | Initial passwords and activation codes are random and expire | Not built | Setup links come after the midterm |
 | V6.4.2 | 1 | No password hints or secret questions | Pass | None |
@@ -207,7 +207,7 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 | ID | L | Requirement (summary) | Result | Where it is checked |
 |---|---|---|---|---|
 | V7.1.1 | 2 | Idle and absolute session limits are documented and justified | Pass | 1 hour idle, 30 days at most ([0027](https://github.com/workforce-ops-app/.github/blob/main/docs/decisions/0027-authentication-and-sessions.md), [authentication](../architecture/authentication.md)) |
-| V7.1.2 | 2 | Concurrent sessions per account are documented | **Fail** | Not documented; in practice unlimited. A3: #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) |
+| V7.1.2 | 2 | Concurrent sessions per account are documented | **Fail** | Not documented; in practice unlimited. A3: #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) (since written: at most 10, the least recently used ends; [limits on use](security-controls.md#limits-on-use), #222) |
 | V7.1.3 | 2 | Federated session lifetimes | N/A | No federation |
 | V7.2.1 | 1 | Session tokens are checked on the server | Pass | Hashed and looked up on every request (`app/auth/sessions.py::load_session`) |
 | V7.2.2 | 1 | Session tokens are generated, not static keys | Pass | A new random token per sign-in |
@@ -276,7 +276,7 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 |---|---|---|---|---|
 | V13.1.1 | 2 | All communication needs are documented | Pass | Browser to nginx to API to MySQL, nothing external ([layers and modules](../architecture/layers-and-modules.md), `docker-compose.yml`) |
 | V13.2.1 | 2 | Backend connections are authenticated | Pass | The API signs in to MySQL with its own user and password |
-| V13.2.2 | 2 | Backend connections use least privilege | **Fail** | The application's database user can also change the schema and edit the audit log; #43 |
+| V13.2.2 | 2 | Backend connections use least privilege | **Fail** | The application's database user can also change the schema and edit the audit log; #43 (fixed since) |
 | V13.2.3 | 2 | No default service credentials | Pass | Compose refuses to start without passwords; none are built in |
 | V13.2.4 | 2 | Allowlist of outbound destinations | N/A | No outbound requests |
 | V13.2.5 | 2 | Server allowlist for outbound loads | N/A | No outbound requests |
@@ -306,16 +306,16 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 
 | ID | L | Requirement (summary) | Result | Where it is checked |
 |---|---|---|---|---|
-| V15.1.1 | 1 | Remediation time frames for vulnerable components | **Fail** | Dependabot and `pip-audit` run, but no time frames are written down. A5: workforce-ops-app/.github#72 |
-| V15.1.2 | 2 | Software bill of materials (SBOM) | **Fail** | None kept. A5: workforce-ops-app/.github#72 |
-| V15.1.3 | 2 | Resource-heavy functions are documented | **Fail** | Not written down (sign-in hashing, lists). A3: #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) |
+| V15.1.1 | 1 | Remediation time frames for vulnerable components | **Fail** | Dependabot and `pip-audit` run, but no time frames are written down. A5: workforce-ops-app/.github#72 (since written: [fixing vulnerable dependencies](https://github.com/workforce-ops-app/.github/blob/main/docs/contributing/dependencies.md#fixing-vulnerable-dependencies), workforce-ops-app/.github#135) |
+| V15.1.2 | 2 | Software bill of materials (SBOM) | **Fail** | None kept. A5: workforce-ops-app/.github#72 (since kept: a CycloneDX SBOM from every CI run, [software bill of materials](https://github.com/workforce-ops-app/.github/blob/main/docs/contributing/dependencies.md#software-bill-of-materials), workforce-ops-app/.github#135) |
+| V15.1.3 | 2 | Resource-heavy functions are documented | **Fail** | Not written down (sign-in hashing, lists). A3: #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) (since written: the most expensive functions, [limits on use](security-controls.md#limits-on-use), #222) |
 | V15.2.1 | 1 | Components within the remediation time frames | Pass | `pip-audit` finds no known vulnerabilities (local CI, 2026-10-12) |
-| V15.2.2 | 2 | Defenses for resource-heavy functions | **Fail** | Lists are bounded (31 days, 200 items) but sign-in is not; #50 and #85 |
+| V15.2.2 | 2 | Defenses for resource-heavy functions | **Fail** | Lists are bounded (31 days, 200 items) but sign-in is not; #50 and #85 (both fixed since) |
 | V15.2.3 | 2 | Production has only required functionality | Pass | Tests, scripts, and API docs are not in production |
 | V15.3.1 | 1 | Answers return only the needed fields | Pass | Fixed answer models; `test_no_answer_contains_a_password_hash_or_token_hash` |
 | V15.3.2 | 2 | Outbound calls do not follow redirects | N/A | No outbound calls |
 | V15.3.3 | 2 | Mass assignment is prevented | Pass | `extra="forbid"`; `test_fields_outside_the_rules_cannot_be_set` |
-| V15.3.4 | 2 | Proxies pass the real client address | N/A | The address is not used yet; rate limits (#50) will need it |
+| V15.3.4 | 2 | Proxies pass the real client address | N/A | The address is not used yet; rate limits (#50) will need it (since #50: taken from nginx's header only for requests that came through nginx, threat S6) |
 | V15.3.5 | 2 | Types are checked; comparisons are strict | Pass | Pydantic types; `hmac.compare_digest` for tokens |
 | V15.3.6 | 2 | No prototype pollution in JavaScript | Frontend | Frontend audit (Phase 4) |
 | V15.3.7 | 2 | No HTTP parameter pollution | Pass | FastAPI reads each parameter from one declared place (query, body, or cookie) |
@@ -335,7 +335,7 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 | V16.3.3 | 2 | Security events and bypass attempts are logged | **Fail** | Refused forged requests (CSRF, Origin) were not logged. A1: #92 (fixed since) |
 | V16.3.4 | 2 | Unexpected errors are logged | Pass | With an `error_id` (`app/core/errors.py`) |
 | V16.4.1 | 2 | Log injection is prevented | Pass | The JSON formatter escapes every value |
-| V16.4.2 | 2 | Logs are protected and cannot be modified | **Fail** | Changes to the audit log are detectable (signed chain; `tests/security/test_audit_log.py`), but the application's database user can still edit it (#43) and nothing verifies it yet (#58) |
+| V16.4.2 | 2 | Logs are protected and cannot be modified | **Fail** | Changes to the audit log are detectable (signed chain; `tests/security/test_audit_log.py`), but the application's database user can still edit it (#43, fixed since) and nothing verifies it yet (#58, fixed since) |
 | V16.4.3 | 2 | Logs are sent to a separate system | Deployment | Depends on hosting |
 | V16.5.1 | 2 | Generic error messages | Pass | 500 answers say only "An unexpected error occurred." with an `error_id`; `tests/unit/test_errors.py` |
 | V16.5.2 | 2 | Safe operation when a dependency fails | Pass | A database failure gives a generic 500; connections are checked before reuse |
