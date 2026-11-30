@@ -39,7 +39,9 @@ from app.modules.audit_log.service import verify_every_chain
 def main() -> int:
     # JSON lines, as the API writes them, so the head copies land in the same log.
     configure_logging(get_settings().log_level)
-    results = verify_every_chain(get_engine())
+    # Without the API's read time limit: one chain is read in one streamed SELECT, which
+    # takes longer as the log grows (app/db/session.py).
+    results = verify_every_chain(get_engine(limit_reads=False))
     failed = [result for result in results if not result.ok]
     print(f"checked {len(results)} audit chains: {len(failed)} failed")
     return 1 if failed else 0
