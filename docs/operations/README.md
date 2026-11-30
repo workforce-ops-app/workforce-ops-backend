@@ -20,5 +20,5 @@ The application, the migrations, and the backups use three different database us
 |---|---|---|
 | [Back up the database](backup-and-restore.md#set-up-backups-once-per-machine) (nightly full, binary log every 5 minutes, encrypted; #117) | next | done; the write-once copy off the machine waits for hosting |
 | [Restore from a backup](backup-and-restore.md#restore) (to any second; timed drill, audit chains verified afterwards) | next | done; drilled 2026-11-25, next drill due 2026-12-25 |
-| Rotate secrets (database passwords, audit signing key, CSRF key) | next | to do |
+| [Rotate secrets](rotate-secrets.md) (CSRF key, audit signing key, database passwords, backup key pair; #93) | next | written; every rotation drilled on throwaway Compose stacks 2026-11-28 (`scripts/rotation_drill.py`, `scripts/restore_drill.py --rotate`) |
 | Deploy | not decided | no hosting target yet; the [deploy workflow](../../.github/workflows/deploy.yml) runs as a dry run. Whether a local HTTPS deployment is enough for the course is being asked in workforce-ops-app/.github#32 |

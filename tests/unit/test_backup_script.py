@@ -69,16 +69,31 @@ done
     "zstd": """#!/bin/bash
 cat
 """,
-    # Encrypting writes standard input to -out; decrypting prints -in.
+    # Encrypting writes standard input to -out. Decrypting copies -in to -out (or prints
+    # it), except that a file whose first line is "KEY:<name>" was "encrypted" to the key
+    # file of that name: any other -inkey fails, as a wrong private key does, and the
+    # line itself is dropped. Files without such a line open with any key.
     "openssl": """#!/bin/bash
+mode=""
 while (( $# )); do
   case "$1" in
+    -encrypt) mode=encrypt ;;
+    -decrypt) mode=decrypt ;;
     -out) out="$2"; shift ;;
     -in) in="$2"; shift ;;
+    -inkey) inkey="$2"; shift ;;
   esac
   shift
 done
-if [[ -n "${out:-}" ]]; then cat > "$out"; else cat "$in"; fi
+if [[ "$mode" == "encrypt" ]]; then cat > "$out"; exit 0; fi
+first="$(head -n 1 "$in")"
+if [[ "$first" == KEY:* ]]; then
+  [[ "${first#KEY:}" == "$(basename "${inkey:-}")" ]] || { echo "decrypt error" >&2; exit 4; }
+  body() { tail -n +2 "$in"; }
+else
+  body() { cat "$in"; }
+fi
+if [[ -n "${out:-}" ]]; then body > "$out"; else body; fi
 """,
 }
 
@@ -363,3 +378,65 @@ def test_the_snapshot_alone_can_be_restored_when_asked_for(backups: dict[str, ob
     assert done.returncode == 0, done.stderr
     assert len(loaded(backups)) == 1  # the full backup only
     assert "--snapshot-only" in done.stderr
+
+
+# --- Restoring across a rotation of the backup key pair (review of #218) ----------------
+
+
+def two_keys(backups: dict[str, object]) -> Path:
+    """A folder holding the old and the new private key, as after a rotation."""
+    env = backups["env"]
+    assert isinstance(env, dict)
+    folder = Path(env["BACKUP_KEY"]).parent / "both"
+    folder.mkdir()
+    (folder / "old.pem").write_text("not a real key")
+    (folder / "new.pem").write_text("not a real key")
+    return folder
+
+
+def rotated_backups(backups: dict[str, object]) -> Path:
+    """The full backup and the first binary log file encrypted to the old key; the next
+    file, written after the rotation, to the new key."""
+    server = backups["server"]
+    assert isinstance(server, Path)
+    put(server / "full", "20261125T100000Z.sql.zst.cms", "KEY:old.pem\n" + WHOLE_DUMP)
+    put(server / "binlog", "binlog.000003.cms", "KEY:old.pem\n" + binlog("10:30:00"))
+    put(server / "binlog", "binlog.000004.cms", "KEY:new.pem\n" + binlog("11:30:00"))
+    return server
+
+
+def test_a_restore_across_a_key_rotation_reads_each_file_with_its_own_key(
+    backups: dict[str, object],
+) -> None:
+    rotated_backups(backups)
+    folder = two_keys(backups)
+    done = run(backups, "restore", "--until", "2026-11-25 11:00:00", BACKUP_KEY=str(folder))
+    assert done.returncode == 0, done.stderr
+    assert len(loaded(backups)) == 2  # the old-key snapshot, then logs from both keys
+    assert "done, to 2026-11-25 11:00:00 UTC" in done.stderr
+
+
+def test_a_restore_without_the_key_a_file_needs_is_refused_before_writing(
+    backups: dict[str, object],
+) -> None:
+    rotated_backups(backups)
+    folder = two_keys(backups)
+    (folder / "old.pem").unlink()  # only the new key: the snapshot cannot be read
+    done = run(backups, "restore", BACKUP_KEY=str(folder))
+    assert done.returncode != 0
+    assert "none of the private keys can read 20261125T100000Z.sql.zst.cms" in done.stderr
+    assert loaded(backups) == []
+
+
+def test_a_restore_before_the_rotation_needs_only_the_old_key(
+    backups: dict[str, object],
+) -> None:
+    """binlog.000003 reaches 10:30, so a restore to 10:15 never opens binlog.000004,
+    which only the new key could read."""
+    rotated_backups(backups)
+    folder = two_keys(backups)
+    (folder / "new.pem").unlink()
+    done = run(backups, "restore", "--until", "2026-11-25 10:15:00", BACKUP_KEY=str(folder))
+    assert done.returncode == 0, done.stderr
+    assert len(loaded(backups)) == 2
+    assert "1 binary log file(s) replayed" in done.stderr

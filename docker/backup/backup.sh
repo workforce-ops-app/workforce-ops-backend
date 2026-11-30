@@ -42,7 +42,9 @@
 #   FULL_AT_HOUR (2)                      the UTC hour after which the nightly full runs
 #   KEEP_DAILY_DAYS (30), KEEP_WEEKLY_DAYS (92)   retention (Sunday's full is the weekly)
 # For a restore, also:
-#   BACKUP_KEY (/run/backup/backup-key.pem)     the private key
+#   BACKUP_KEY (/run/backup/backup-key.pem)     the private key, or a folder of private
+#                                         keys (*.pem) after the key pair was rotated:
+#                                         each file is read with whichever key opens it
 #   RESTORE_HOST, RESTORE_PORT (3306), RESTORE_USER (root), RESTORE_PASSWORD
 #                                         the new, empty server to restore into
 
@@ -134,12 +136,45 @@ published() {  # published <file>
     && (cd "$(dirname "$1")" && sha256sum --quiet -c "$(basename "$1").sha256" >/dev/null 2>&1)
 }
 
+# The private keys to try: BACKUP_KEY itself, or every *.pem in it when it is a folder.
+# After the key pair is rotated, a restore to a moment before the rotation can need a full
+# backup encrypted to the old certificate and binary log files encrypted to the new one
+# (review of #218), so a folder holding both keys reads both.
+private_keys() {
+  if [[ -d "$BACKUP_KEY" ]]; then
+    local key found=0
+    for key in "$BACKUP_KEY"/*.pem; do
+      [[ -r "$key" ]] || continue
+      printf '%s\n' "$key"
+      found=1
+    done
+    (( found )) || { log "no private key (*.pem) in $BACKUP_KEY"; exit 1; }
+  else
+    [[ -r "$BACKUP_KEY" ]] || { log "no private key at $BACKUP_KEY"; exit 1; }
+    printf '%s\n' "$BACKUP_KEY"
+  fi
+}
+
 # Check a backup file's checksum, then decrypt and decompress it to standard output.
 unseal() {  # unseal <file>
-  [[ -r "$BACKUP_KEY" ]] || { log "no private key at $BACKUP_KEY"; exit 1; }
+  local keys key opened="$WORK_DIR/opened.zst"
+  keys="$(private_keys)" || exit 1
   (cd "$(dirname "$1")" && sha256sum --quiet -c "$(basename "$1").sha256") \
     || { log "checksum does not match: $1"; exit 1; }
-  openssl cms -decrypt -binary -inform DER -in "$1" -inkey "$BACKUP_KEY" | zstd -q -d
+  # Each key in turn, until one opens the file. A wrong key fails cleanly: the file was
+  # encrypted to another certificate, so the key cannot unwrap it (and GCM would notice
+  # anything else). Decrypted into the work folder first, so a failed try writes nothing
+  # to standard output.
+  while IFS= read -r key; do
+    if openssl cms -decrypt -binary -inform DER -in "$1" -inkey "$key" -out "$opened" 2>/dev/null; then
+      zstd -q -d < "$opened"
+      rm -f "$opened"
+      return
+    fi
+  done <<< "$keys"
+  rm -f "$opened"
+  log "none of the private keys can read $(basename "$1"): give the key it was encrypted to (BACKUP_KEY may be a folder holding several)"
+  exit 1
 }
 
 # --- Backing up ------------------------------------------------------------------------
@@ -341,6 +376,9 @@ restore() {
   #    (review of #205): the snapshot's own file must be there, every file after it with
   #    no number missing, and the last one must reach the moment asked for. Otherwise
   #    the restore would end earlier than asked and look as if it had worked.
+  #    Files after the one that reaches the moment are not needed, so they are not even
+  #    decrypted (review of #218): a restore to before a key rotation must not need the
+  #    key of files written after it.
   local logs=() reached="" name number expected=""
   if (( ! snapshot_only )); then
     for file in "$(dirname "$(dirname "$full")")"/binlog/*.cms; do
@@ -357,6 +395,11 @@ restore() {
       expected=$((number + 1))
       unseal "$file" > "$WORK_DIR/$name"
       logs+=("$WORK_DIR/$name")
+      # This file reaches the moment: every change up to it is in hand.
+      if [[ -n "$until" ]]; then
+        reached="$(log_reaches "$WORK_DIR/$name")"
+        [[ -n "$reached" && ! "$until" > "$reached" ]] && break
+      fi
     done
     (( ${#logs[@]} )) \
       || refuse "$file_name, where the snapshot starts, was never shipped; use --snapshot-only to restore the full backup alone"
