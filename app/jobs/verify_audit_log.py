@@ -7,7 +7,12 @@ Run nightly. Until the application has its own background jobs, schedule it on t
 a cron line, once a night, that changes into the backend folder (the one with
 docker-compose.yml; cron starts in the home folder) and then runs
 
-    docker compose exec -T api python -m app.jobs.verify_audit_log
+    docker compose exec -T api python -m app.jobs.verify_audit_log >> "$LOG" 2>&1
+
+where LOG is $HOME/workforce-ops-evidence/audit-verify.log on the host.
+
+The output goes to a file on the host so the head copies below outlive the container and
+the database (docs/operations/rotate-secrets.md, "Keep the nightly check's output").
 
 It is part of the app package (app/jobs/__init__.py says why), so it is installed in the
 API image and runs there; tests/integration/test_compose.py runs it in the real image.
