@@ -7,7 +7,12 @@ Run nightly. Until the application has its own background jobs, schedule it on t
 a cron line, once a night, that changes into the backend folder (the one with
 docker-compose.yml; cron starts in the home folder) and then runs
 
-    docker compose exec -T api python -m app.jobs.verify_audit_log
+    docker compose exec -T api python -m app.jobs.verify_audit_log >> "$LOG" 2>&1
+
+where LOG is $HOME/workforce-ops-evidence/audit-verify.log on the host.
+
+The output goes to a file on the host so the head copies below outlive the container and
+the database (docs/operations/rotate-secrets.md, "Keep the nightly check's output").
 
 It is part of the app package (app/jobs/__init__.py says why), so it is installed in the
 API image and runs there; tests/integration/test_compose.py runs it in the real image.
@@ -34,7 +39,9 @@ from app.modules.audit_log.service import verify_every_chain
 def main() -> int:
     # JSON lines, as the API writes them, so the head copies land in the same log.
     configure_logging(get_settings().log_level)
-    results = verify_every_chain(get_engine())
+    # Without the API's read time limit: one chain is read in one streamed SELECT, which
+    # takes longer as the log grows (app/db/session.py).
+    results = verify_every_chain(get_engine(limit_reads=False))
     failed = [result for result in results if not result.ok]
     print(f"checked {len(results)} audit chains: {len(failed)} failed")
     return 1 if failed else 0

@@ -17,7 +17,8 @@
    reporting lines at the same moment cannot add a duplicate or a loop, and two requests
    booking one person at the same moment cannot double-book them, account changes
    take turns with team and department changes, wrong passwords sent together are
-   each counted toward the lockout, one setup link used twice at the same moment
+   each counted toward the lockout, sign-ins sent together never pass the 10-session
+   cap, one setup link used twice at the same moment
    sets a password only once, and role changes see what other requests committed while
    they waited (grants, the actor's own access, the role limit), and so do giving and
    removing roles (the giver's access, the role's grants and state, the person's place,
@@ -378,6 +379,7 @@ def _race_problems(url: str) -> list[str]:
             + _org_race_problems(engine)
             + _people_race_problems(engine)
             + _lockout_race_problems(engine)
+            + _session_cap_race_problems(engine)
             + _link_race_problems(engine)
             + _sign_up_race_problems(engine)
             + _read_mark_race_problems(engine)
@@ -3856,6 +3858,99 @@ def _lockout_race_problems(engine: Engine) -> list[str]:
     return problems
 
 
+def _session_cap_race_problems(engine: Engine) -> list[str]:
+    """Sign-ins to one account at the same moment, at the session cap; return what failed.
+
+    Each sign-in locks the person's row, then lists their open sessions with a locking
+    read and ends the oldest past MAX_SESSIONS (step 6b in app/auth/sessions.py, #94).
+    With an ordinary read, a sign-in that waited for the lock still sees its old snapshot,
+    without the sessions the ones ahead of it added, so five sign-ins together on a full
+    account would end with 14 sessions. With the locking read they take turns and the
+    account ends with exactly MAX_SESSIONS.
+    """
+    import threading
+    from datetime import timedelta
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from app.audit import Actor
+    from app.auth import sessions
+    from app.auth.models import UserSession
+    from app.auth.passwords import hash_password
+    from app.authz.roles import create_starting_roles
+    from app.db.base import utcnow
+    from app.db.types import new_id
+    from app.modules.org.models import Company, Department, User
+    from app.tenancy.context import set_company
+
+    password = "the real long passphrase here"  # noqa: S105 (a throwaway probe account)
+    with Session(engine) as platform:
+        company = Company(name="session cap race probe", timezone="UTC")
+        platform.add(company)
+        platform.commit()
+        company_id = company.id
+    with Session(engine) as db:
+        set_company(db, company_id)
+        home = Department(name="Office")
+        db.add(home)
+        db.flush()
+        create_starting_roles(db, Actor.system())
+        person = User(
+            email=f"busy-{company_id.hex}@session-cap-race.example.com",
+            display_name="busy",
+            department_id=home.id,
+            password_hash=hash_password(password),
+        )
+        db.add(person)
+        db.flush()
+        # A full account: MAX_SESSIONS sessions, recently used (none idle or expired).
+        now = utcnow()
+        for minutes in range(sessions.MAX_SESSIONS):
+            db.add(
+                UserSession(
+                    id=new_id(),
+                    user_id=person.id,
+                    token_hash=sessions.new_token()[1],
+                    expires_at=now + timedelta(days=1),
+                    last_seen_at=now - timedelta(minutes=minutes + 1),
+                )
+            )
+        db.commit()
+        person_id, address = person.id, person.email
+
+    sign_ins = 5
+    start = threading.Barrier(sign_ins)
+    errors: list[str] = []
+
+    def sign_in() -> None:
+        # Each sign-in is its own request, in a session with no company yet, as at sign-in.
+        with Session(engine) as db:
+            start.wait()
+            try:
+                if not sessions.sign_in(db, address, password):
+                    errors.append("the right password was refused")
+            except Exception as error:  # a 500 in the app: reported below
+                errors.append(f"error: {error!r}"[:300])
+
+    threads = [threading.Thread(target=sign_in) for _ in range(sign_ins)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=120)
+    with Session(engine) as db:
+        set_company(db, company_id)
+        # Through the model, so the company filter applies (it refuses bare table reads).
+        left = len(db.scalars(select(UserSession.id).where(UserSession.user_id == person_id)).all())
+    problems = [f"sign-ins at the session cap at the same moment: {error}" for error in errors]
+    if left != sessions.MAX_SESSIONS:
+        problems.append(
+            f"{sign_ins} sign-ins at the same moment on a full account left {left} sessions "
+            f"(expected {sessions.MAX_SESSIONS})"
+        )
+    return problems
+
+
 def _sign_up_race_problems(engine: Engine) -> list[str]:
     """Sign-ups racing for the last place under the platform limit; return what failed.
 
@@ -4483,6 +4578,52 @@ def _grant_problems(app_url: str) -> list[str]:
     return problems
 
 
+def _query_time_limit_problems(app_url: str) -> list[str]:
+    """The API's reads stop at QUERY_TIME_LIMIT_MS on MySQL, and the nightly audit check's
+    do not (#94, app/db/session.py). SQLite has no such setting, so only MySQL shows it.
+
+    Both engines come from get_engine() itself (main() points DATABASE_URL at the
+    application user), so a change to how it adds the limit is caught here, not only a
+    change to the hook (pre-merge review of #222). Each is asked for its limit; then a
+    read that would take longer than the limit (SLEEP) must come back once the limit is
+    reached, which MySQL reports by SLEEP returning 1.
+    """
+    from app.core.config import get_settings
+    from app.db.session import QUERY_TIME_LIMIT_MS, get_engine
+
+    problems = []
+    # Fresh settings and engines, from the URL main() set; cleared again afterwards so no
+    # later check is handed these engines.
+    get_settings.cache_clear()
+    get_engine.cache_clear()
+    limited = get_engine()
+    unlimited = get_engine(limit_reads=False)
+    try:
+        with limited.connect() as connection:
+            value = connection.execute(text("SELECT @@SESSION.max_execution_time")).scalar_one()
+            if value != QUERY_TIME_LIMIT_MS:
+                problems.append(
+                    f"API reads: max_execution_time is {value}, not {QUERY_TIME_LIMIT_MS}"
+                )
+            seconds = QUERY_TIME_LIMIT_MS / 1000
+            started = time.monotonic()
+            interrupted = connection.execute(text(f"SELECT SLEEP({seconds + 3})")).scalar_one()
+            took = time.monotonic() - started
+            if interrupted != 1 or took > seconds + 1.5:
+                problems.append(
+                    f"a {seconds + 3} s read was not stopped at the limit ({took:.1f} s)"
+                )
+        with unlimited.connect() as connection:
+            value = connection.execute(text("SELECT @@SESSION.max_execution_time")).scalar_one()
+            if value != 0:
+                problems.append(f"the nightly audit check's reads are limited too ({value} ms)")
+    finally:
+        limited.dispose()
+        unlimited.dispose()
+        get_engine.cache_clear()
+    return problems
+
+
 def _existing_company_problems(url: str, config: Config) -> list[str]:
     """A company made before announcements can post after the upgrade; return what failed.
 
@@ -4629,6 +4770,7 @@ def main() -> int:
         differences = _differences_from_models(url)
         rule_problems = _database_rule_problems(url) + upgrade_problems + race_problems
         rule_problems += _strict_mode_problems([url, app_url])
+        rule_problems += _query_time_limit_problems(app_url)
         # Last, as a refused change that got through could leave the database broken.
         if app_url != url:
             rule_problems += _grant_problems(app_url)

@@ -21,6 +21,11 @@ Two separate defenses:
 
        sign-in attempts per address   20 per minute (company sign-up requests count too)
        requests per session           300 per minute
+       requests per person            600 per minute, over all their sessions (#94)
+
+   The per-person limit stops one account from multiplying the per-session one by
+   signing in again: at most 10 sessions are open at once (MAX_SESSIONS in
+   app/auth/sessions.py), so without it one account could send 3,000 a minute.
 
    Over the limit, the answer is 429 Too Many Requests with Retry-After (seconds until
    the limit's window ends). These do not depend on which account was tried, so a 429
@@ -200,3 +205,6 @@ class Limits:
     # sign-up). The platform-wide limit is counted in the database (app/modules/sign_up).
     sign_up_per_address: RateLimit = field(default_factory=lambda: RateLimit(limit=5, window=3600))
     requests_per_session: RateLimit = field(default_factory=lambda: RateLimit(limit=300))
+    # Every session of one person together (#94): twice one session's limit, so a person
+    # with the app open on a phone and a laptop never notices it.
+    requests_per_person: RateLimit = field(default_factory=lambda: RateLimit(limit=600))

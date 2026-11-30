@@ -4,11 +4,12 @@ Every setting is listed in .env.example. Settings that hold secrets have no defa
 so a missing secret stops the app at startup instead of silently using a weak value.
 """
 
+import json
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import Field, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 
 AppEnvironment = Literal["development", "test", "production"]
@@ -19,6 +20,11 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        # A setting that fails its checks is reported by name only, never with its value:
+        # the error is printed when the API refuses to start, and settings hold secrets
+        # (a mistyped AUDIT_PREVIOUS_KEYS would otherwise put old audit keys in the
+        # container log; data-classification.md, Restricted: never in any log).
+        hide_input_in_errors=True,
     )
 
     app_env: AppEnvironment = "development"
@@ -50,8 +56,10 @@ class Settings(BaseSettings):
     # Keys used before the current one, by their ID, as JSON in the environment, e.g.
     # AUDIT_PREVIOUS_KEYS={"local-1": "the old key"}. Never used to sign; only so that
     # verification (app/audit/verify.py) can still check entries signed before a key
-    # change. Empty until the key is first rotated.
-    audit_previous_keys: dict[str, SecretStr] = Field(default_factory=dict)
+    # change. Empty until the key is first rotated. Docker Compose passes it on always, as
+    # an empty value when .env does not set it (review of #218), so an empty value means
+    # "no previous keys" (_previous_keys below) instead of a JSON error at start-up.
+    audit_previous_keys: Annotated[dict[str, SecretStr], NoDecode] = Field(default_factory=dict)
     # The secret key that turns a session into its CSRF token (app/auth/csrf.py). Separate
     # from the audit key, so leaking one does not weaken the other. The API refuses to
     # start without it (app/main.py): every change to data depends on it.
@@ -61,6 +69,25 @@ class Settings(BaseSettings):
     # change something must come from it (the Origin check). Unset: the address the
     # request itself was sent to, which is right when nothing in front rewrites it.
     app_origin: str | None = None
+
+    @field_validator("audit_previous_keys", mode="before")
+    @classmethod
+    def _previous_keys(cls, value: Any) -> Any:
+        """AUDIT_PREVIOUS_KEYS as JSON text from the environment: empty or blank means
+        none; anything else must be a JSON object of key ID to key (checked by the type).
+        NoDecode above leaves the text as it is, so an empty value reaches this step."""
+        if isinstance(value, str):
+            if not value.strip():
+                return {}
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                # Our own message, not the JSON error's: that one quotes the text around
+                # the mistake, which here is a secret key.
+                raise ValueError(
+                    'AUDIT_PREVIOUS_KEYS must be a JSON object, e.g. {"local-1": "..."}'
+                ) from None
+        return value
 
     @property
     def sqlalchemy_url(self) -> URL:
