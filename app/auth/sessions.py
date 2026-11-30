@@ -208,13 +208,18 @@ def _check_and_start(db: Session, email: str, password: str) -> SignedIn | None:
 
     # 6b. At most MAX_SESSIONS open at once (#94): past it, end the least recently used,
     #     so this sign-in makes it exactly MAX_SESSIONS. The person's row is locked
-    #     (step 2), so two sign-ins at the same moment take turns here and cannot both
-    #     see room for one more.
+    #     (step 2), so two sign-ins at the same moment take turns here. The list is a
+    #     locking read (FOR UPDATE): under MySQL's REPEATABLE READ an ordinary read would
+    #     answer from this transaction's snapshot, taken at step 1 before the lock, and
+    #     miss the session the sign-in ahead of us just committed, so a burst of sign-ins
+    #     would each see room and end above the cap (pre-merge review of #222). A locking
+    #     read sees the newest committed rows. scripts/check_migrations.py tries it.
     open_ids = list(
         db.scalars(
             select(UserSession.id)
             .where(UserSession.user_id == user.id)
             .order_by(UserSession.last_seen_at, UserSession.id)
+            .with_for_update()
         )
     )
     oldest = open_ids[: max(0, len(open_ids) - MAX_SESSIONS + 1)]

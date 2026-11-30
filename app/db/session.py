@@ -37,6 +37,13 @@ def get_engine(limit_reads: bool = True) -> Engine:
     Every read the API makes is limited to QUERY_TIME_LIMIT_MS. limit_reads=False is only
     for the nightly audit check (app/jobs/verify_audit_log.py), which reads a whole chain
     in one streamed SELECT and must finish however long the log has grown.
+
+    Known limit: "Check now" (POST /api/audit/verify) reads its company's chain the same
+    way but inside a request, so it has the 5 s limit. A company whose log takes longer to
+    read gets an error (500) from it instead of a result; the nightly check still covers
+    that chain in full. Fine at this project's sizes; a background check would remove it.
+    SQLite (the tests) has no such setting, so the hook is only added for MySQL, and
+    scripts/check_migrations.py (_query_time_limit_problems) tries it there.
     """
     # pool_pre_ping: check a pooled connection is still alive before using it, so a
     # MySQL restart does not turn into errors for the next requests.
