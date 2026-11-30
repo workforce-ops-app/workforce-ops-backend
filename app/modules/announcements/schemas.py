@@ -14,6 +14,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
+from app.core.moments import UtcMoment
+
 # The text as people type it: surrounding spaces (and blank lines) removed, then 1 to 120
 # characters for the title and 1 to 4,000 for the body (threat D2). Line breaks inside the
 # body are kept.
@@ -88,8 +90,8 @@ class AnnouncementManagedOut(BaseModel):
     title: str
     body: str
     author: AuthorRef
-    posted_at: datetime  # UTC
-    edited_at: datetime | None  # UTC; null until edited
+    posted_at: UtcMoment  # UTC
+    edited_at: UtcMoment | None  # UTC; null until edited
     archived: bool
     # The people in the audience now who have read it, and how many people are in it.
     read_count: int
@@ -112,8 +114,8 @@ class AnnouncementOut(BaseModel):
     title: str
     body: str
     author: AuthorRef
-    posted_at: datetime  # UTC
-    edited_at: datetime | None  # UTC; null until edited
+    posted_at: UtcMoment  # UTC
+    edited_at: UtcMoment | None  # UTC; null until edited
     archived: bool
     # Whether the signed-in person has read it.
     read: bool
@@ -140,7 +142,7 @@ class ReadOut(BaseModel):
 
     id: uuid.UUID
     display_name: str
-    read_at: datetime | None  # UTC
+    read_at: UtcMoment | None  # UTC
 
 
 class ReadPage(BaseModel):

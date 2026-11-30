@@ -14,6 +14,8 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from app.core.moments import UtcMoment
+
 
 class Strict(BaseModel):
     """A request body: only the listed fields, nothing else."""
@@ -136,8 +138,8 @@ class ShiftOut(BaseModel):
     id: uuid.UUID
     department: DepartmentRef
     employee: EmployeeRef | None
-    starts_at: datetime  # UTC
-    ends_at: datetime  # UTC
+    starts_at: UtcMoment  # UTC
+    ends_at: UtcMoment  # UTC
     timezone: str
     status: str
     details: str | None

@@ -5,11 +5,12 @@ approval record (threat T2): those only change through the rules in service.py.
 """
 
 import uuid
-from datetime import date, datetime
+from datetime import date
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from app.core.moments import UtcMoment
 from app.modules.org.schemas import Strict
 
 # An optional reason: surrounding spaces removed, at most 500 characters (the column).
@@ -62,12 +63,12 @@ class TimeOffSummary(BaseModel):
     last_day: date
     status: str  # collecting, pending, escalated, approved, denied, cancelled
     not_reviewed: bool  # denied because nobody reviewed it before its first day
-    created_at: datetime
-    decided_at: datetime | None
+    created_at: UtcMoment
+    decided_at: UtcMoment | None
     # Asked with offers (coverage.md): when it goes up by itself (null: asked without),
     # and when it went up (null while collecting).
-    offers_close_at: datetime | None = None
-    sent_up_at: datetime | None = None
+    offers_close_at: UtcMoment | None = None
+    sent_up_at: UtcMoment | None = None
     # While the request is open (pending or escalated): who has decided so far and who
     # still has to, so a request one manager already denied does not read as untouched.
     # None once it is settled. The employee already sees these decisions on the request.
@@ -85,8 +86,8 @@ class AffectedShift(BaseModel):
 
     id: uuid.UUID
     department_id: uuid.UUID
-    starts_at: datetime
-    ends_at: datetime
+    starts_at: UtcMoment
+    ends_at: UtcMoment
 
 
 class Decision(BaseModel):
@@ -95,7 +96,7 @@ class Decision(BaseModel):
     approver_id: uuid.UUID
     approver_name: str  # shown with the request only (#172)
     decision: str  # approve or deny
-    decided_at: datetime
+    decided_at: UtcMoment
     comment: str | None  # plain text, as the reviewer wrote it
 
 
@@ -110,7 +111,7 @@ class OfferOut(BaseModel):
     answer: str  # cover, swap, or decline
     swap_shift: AffectedShift | None  # for a swap: the coworker's shift given in exchange
     status: str  # offered, chosen, not_chosen, dropped
-    updated_at: datetime
+    updated_at: UtcMoment
 
 
 class TimeOffDetail(TimeOffOut):
