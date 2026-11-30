@@ -155,3 +155,14 @@ def test_previous_keys_that_are_not_json_stop_startup(monkeypatch: pytest.Monkey
     monkeypatch.setenv("AUDIT_PREVIOUS_KEYS", "prod-1=the old key")
     with pytest.raises(ValidationError):
         get_settings()
+
+
+def test_a_mistyped_previous_key_never_shows_in_the_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The error is what the API prints when it refuses to start, into the container log.
+    # Restricted data (data-classification.md) must never be there (review of #218).
+    monkeypatch.setenv("DATABASE_URL", "mysql+pymysql://app@db:3306/workforce_ops")
+    monkeypatch.setenv("AUDIT_PREVIOUS_KEYS", '{"prod-1": "SUPERSECRETKEYVALUE123", oops}')
+    with pytest.raises(ValidationError) as caught:
+        get_settings()
+    assert "SUPERSECRETKEYVALUE123" not in str(caught.value)
+    assert "audit_previous_keys" in str(caught.value)  # still says which setting is wrong

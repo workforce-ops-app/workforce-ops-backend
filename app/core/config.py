@@ -20,6 +20,11 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        # A setting that fails its checks is reported by name only, never with its value:
+        # the error is printed when the API refuses to start, and settings hold secrets
+        # (a mistyped AUDIT_PREVIOUS_KEYS would otherwise put old audit keys in the
+        # container log; data-classification.md, Restricted: never in any log).
+        hide_input_in_errors=True,
     )
 
     app_env: AppEnvironment = "development"
@@ -72,7 +77,16 @@ class Settings(BaseSettings):
         none; anything else must be a JSON object of key ID to key (checked by the type).
         NoDecode above leaves the text as it is, so an empty value reaches this step."""
         if isinstance(value, str):
-            return json.loads(value) if value.strip() else {}
+            if not value.strip():
+                return {}
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                # Our own message, not the JSON error's: that one quotes the text around
+                # the mistake, which here is a secret key.
+                raise ValueError(
+                    'AUDIT_PREVIOUS_KEYS must be a JSON object, e.g. {"local-1": "..."}'
+                ) from None
         return value
 
     @property

@@ -476,8 +476,9 @@ def drill_rotation() -> list[str]:
                 refused = str(error)
             label = f"restore to {stamp} with {sorted(p.name for p in keys.glob('*.pem'))}"
             if expect_markers is None:
-                # How many tables the refused restore left: none. The root password goes
-                # in through the environment, never on the command line.
+                # How many tables the refused restore left: none. The root password is
+                # this throwaway container's own, so it may appear on docker's command
+                # line here (the runbook never puts a real one there).
                 tables = _docker(
                     "exec", "--env", f"MYSQL_PWD={target.root}", target.name,
                     "mysql", "-uroot", "-N", "-e", COUNT_TABLES,

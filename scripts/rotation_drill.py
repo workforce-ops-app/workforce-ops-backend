@@ -100,9 +100,12 @@ class Drill:
         return done
 
     def root_sql(self, password: str, sql: str) -> subprocess.CompletedProcess[str]:
-        """Run SQL as root inside the database container. The password goes in through
-        the environment of this one command (MYSQL_PWD), never on the command line, which
-        any process could read; a person running the runbook types it at the prompt."""
+        """Run SQL as root inside the database container, with the password in MYSQL_PWD
+        so mysql itself never shows it in its own process list. The drill is not as strict
+        as the runbook: the value is on docker's command line on the host, and ALTER USER
+        statements carry new passwords in -e. Acceptable only because every value here is
+        generated for a throwaway stack the drill removes; a person running the runbook
+        types the password at the prompt and never on a command line."""
         return self.compose(
             "exec", "-T", "--env", f"MYSQL_PWD={password}", "db",
             "mysql", "-uroot", "-N", "-e", sql,
