@@ -57,7 +57,7 @@ When one record mixes levels, it follows the highest one. A record that names a 
 - **In transit:** only over HTTPS once hosted (HSTS, frontend `nginx/nginx.conf`); the session cookie is `Secure`, `HttpOnly`, `SameSite=Strict`.
 - **Logs:** never, in any log. The application log writes no request bodies, headers, or cookies; the audit log refuses an entry with a field whose name means a credential (password, token, secret, hash: `_check_details()` checks names, not values, so services never put a credential into an entry at all); detection never collects headers, skips credential routes, and leaves out fields with secret-like names (DE3). Detection cannot tell a secret by its value: see Known limits.
 - **Caching:** never cached: every API answer is `Cache-Control: no-store`, and no answer contains a password hash or token hash (test below).
-- **Kept:** keys until rotated (see the [key lifecycle](security-controls.md#key-lifecycle)); backups 30 days daily and 92 days weekly; sessions at most 30 days or 1 hour idle; links 48 hours or until used; a password hash until the password changes. Expired rows are removed (finding #217 is open: see the last section).
+- **Kept:** keys until rotated (see the [key lifecycle](security-controls.md#key-lifecycle)); backups 30 days daily and 92 days weekly; sessions at most 30 days or 1 hour idle; links 48 hours or until used; a password hash until the password changes. Expired rows are removed: when that person acts again, and for everyone else by a nightly job (finding #217, fixed in #221).
 - **Access:** nobody through the API, ever. Keys: the two teammates who run the system, through the machine's `.env`. Database passwords: each to the one service that uses it (the API never gets the migrations or backup password).
 
 ### Confidential
@@ -95,8 +95,8 @@ The rules above are requirements. This table says how each is met today: **code*
 | Free text never in the audit log | each service records field names only | convention | `test_time_off.py::test_the_reason_is_kept_as_plain_text`, `tests/unit/test_shifts_api.py::test_changing_assigning_opening_and_cancelling` |
 | Names and emails never in the application log | `app/auth/sessions.py` logs unknown sign-ins without the email; error lines carry the type and `error_id`, not the message, outside development | convention | `tests/unit/test_errors.py`, `test_refusal_logging.py` |
 | Backups encrypted, private key off the machine | `docker/backup/backup.sh` | code (encryption); procedure (where the key is kept, [rotate secrets](../operations/rotate-secrets.md)) | `tests/unit/test_backup_script.py`; the restore drill |
-| Sessions and links removed once they end | **partly:** removed when that person signs in, signs out, is deactivated, or gets a new link; rows of someone who never returns stay | not yet, partly | **finding #217** (low: only hashes of tokens that no longer work) |
-| Security events kept 1 year | the cleanup in `app/modules/security/writer.py` | not yet | **finding #151** (the cleanup command cannot run in the API image yet) |
+| Sessions and links removed once they end | removed when that person signs in, signs out, is deactivated, or gets a new link, and for everyone else by `app/auth/cleanup.py`, run nightly as `app/jobs/remove_ended_sign_ins.py` in every company (finding #217, fixed in #221) | code (the cleanup); procedure (the host runs it nightly, [data model](../architecture/data-model.md)) | `test_sign_in_cleanup.py`; `tests/integration/test_compose.py::test_the_ended_sign_ins_cleanup_runs_in_the_api_image` |
+| Security events kept 1 year | the cleanup in `app/modules/security/writer.py`, run nightly as `app/jobs/remove_old_security_events.py` inside the API image (finding #151, fixed in #221) | code (the cleanup); procedure (the host runs it nightly) | `tests/integration/test_compose.py::test_the_security_events_cleanup_runs_in_the_api_image` |
 
 ### Known limits
 

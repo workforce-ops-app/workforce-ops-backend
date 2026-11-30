@@ -153,3 +153,20 @@ def test_the_nightly_audit_check_runs_in_the_api_image() -> None:
     # chain failed or it could not run at all.
     output = compose_exec("api", "python", "-m", "app.jobs.verify_audit_log")
     assert output.endswith("audit chains: 0 failed"), output
+
+
+def test_the_security_events_cleanup_runs_in_the_api_image() -> None:
+    # Finding #151: as scripts/remove_old_security_events.py the documented cron line
+    # failed with "No module named scripts", because the image installs only the app
+    # package. Run exactly as the cron line runs it, as the application user, which may
+    # delete security events (app/db/grants.py).
+    output = compose_exec("api", "python", "-m", "app.jobs.remove_old_security_events")
+    assert output.startswith("removed ") and output.endswith("platform security events"), output
+
+
+def test_the_ended_sign_ins_cleanup_runs_in_the_api_image() -> None:
+    # Finding #217: the nightly removal of ended sessions and finished links, run as the
+    # cron line runs it. It needs DELETE on sessions and one_time_tokens, which the
+    # application user has (app/db/grants.py); a missing right would fail here.
+    output = compose_exec("api", "python", "-m", "app.jobs.remove_ended_sign_ins")
+    assert output.startswith("removed ") and output.endswith("finished links"), output

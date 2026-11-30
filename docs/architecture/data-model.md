@@ -555,8 +555,10 @@ The application's database user may only insert and read rows here.
 |---|---|
 | Audit log | indefinitely |
 | Security events | 1 year |
-| Sessions | until expiry, then removed (today only when that person signs in again, signs out, or is deactivated: finding #217) |
-| One-time tokens (setup and reset links) | until used or expired, then removed (today only when a new link is made for that person: finding #217) |
+| Sessions | until they end (30 days, or 1 hour idle), then removed |
+| One-time tokens (setup and reset links) | until used or expired (48 hours), then removed |
+
+Security events are removed by the nightly `app/jobs/remove_old_security_events.py`. Sessions and links are removed as they end when that person acts again (sign-in, sign-out, a new link), and for everyone else by the nightly `app/jobs/remove_ended_sign_ins.py` (`app/auth/cleanup.py`, finding #217), in every company. Both run on the host as `docker compose exec -T api python -m app.jobs.<name>` until the application has its own background jobs.
 
 The protection level of each kind of data, and the rules that come with it, are in the [data classification](../security/data-classification.md).
 
