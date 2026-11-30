@@ -147,6 +147,8 @@ Restoring is the same whether the database was destroyed, damaged by an attacker
      backup restore --until "2026-11-25 14:30:00"
    ```
 
+   After a [rotation of the backup key pair](rotate-secrets.md#backup-key-pair), older files were encrypted to the old certificate and newer ones to the new one. Put both private keys (each a `*.pem` file) in the key folder and give the folder itself: `-e BACKUP_KEY=/run/restore-key`. Each file is then read with whichever key opens it. Binary log files after the one that reaches the moment are never opened, so a restore to before the rotation needs only the old key. If a file needs a key that is not there, the restore stops before writing anything and names the file. `scripts/restore_drill.py --rotate` tries all three cases on real containers.
+
    Without `--until`, it restores everything backed up, and says how far that reaches. It checks each file's checksum, decrypts it, and checks that the backups reach the moment (see "What fails safely" above) before writing anything; then it loads the newest full backup before the moment and replays the binary log from that backup's position up to the moment. Only this database's changes are replayed: the new server keeps its own users. If it refuses because the snapshot's binary log file never left the server, `backup restore --snapshot-only` restores the full backup alone.
 
 5. **Set the application user's rights** (they belong to the server, not the database, so they are not in the backup):
