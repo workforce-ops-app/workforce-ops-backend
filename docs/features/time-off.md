@@ -96,7 +96,7 @@ stateDiagram-v2
 | `GET /time-off-requests?mine=true` | `time_off.request_self` | your own requests |
 | `GET /time-off-requests?status=&employee_id=&from=&to=` | `time_off.view` (scope filter) | requests of people in scope |
 | `GET /time-off-requests/waiting` | signed in | requests waiting for your review; once you approve or deny one, it leaves this list even while it still waits for other reviewers |
-| `GET /time-off-requests/{id}` | owner of the request, or `time_off.view` | one request, with its affected shifts and decisions so far |
+| `GET /time-off-requests/{id}` | owner of the request, or `time_off.view` | one request, with its affected shifts (each with its own `timezone`, #232) and decisions so far |
 | `POST /time-off-requests` `{first_day, last_day, reason}` | `time_off.request_self` | ask for time off |
 | `POST /time-off-requests/{id}/cancel` | `time_off.cancel_self` | cancel your own request |
 | `POST /time-off-requests/{id}/approve` `{comment, choices}`, `POST /time-off-requests/{id}/deny` `{comment}` | `time_off.review`, above the employee | decide; `choices` picks coworkers' offers for a request asked with offers ([coverage](coverage.md#states-and-rules)) |

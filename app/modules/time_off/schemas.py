@@ -88,6 +88,9 @@ class AffectedShift(BaseModel):
     department_id: uuid.UUID
     starts_at: UtcMoment
     ends_at: UtcMoment
+    # The shift's own time zone (its department's workplace zone when it was made), the
+    # one the schedule shows it in, so every screen shows the same times for it (#232).
+    timezone: str
 
 
 class Decision(BaseModel):
@@ -151,6 +154,12 @@ class Offerable(BaseModel):
     request: TimeOffSummary  # no reason: coworkers never see it
     shifts: list[AffectedShift]
     answers: list[OfferOut]
+    # Where the requested days begin and end, in the employee's workplace zone (#232): the
+    # span a swap shift must stay out of. Only these two moments go out, not the
+    # employee's home department or zone, so the coworker's screen can offer exactly the
+    # swaps the check in offers.offer_problem accepts.
+    days_start: UtcMoment
+    days_end: UtcMoment
 
 
 class OfferableList(BaseModel):
