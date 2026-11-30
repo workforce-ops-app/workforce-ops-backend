@@ -179,7 +179,7 @@ Lock order: the platform chain's head first, then the new company's rows (which 
 | `POST /departments`, `PATCH /departments/{id}`, `POST /departments/{id}/archive` | `org.manage` | create, rename or set the time zone, archive |
 | `POST /teams`, `PATCH /teams/{id}`, `POST /teams/{id}/archive` | `org.manage` | create, rename, archive |
 | `POST /teams/{id}/members` `{user_id}`, `DELETE /teams/{id}/members/{user_id}` | `org.manage` | add (201) or remove (204) a team member |
-| `GET /users?cursor=&limit=`, `GET /users/{id}` | `user.view` (scope filter); everyone may view their own account | page through people by name (deactivated and invited ones included), view one (built, Z3) |
+| `GET /users?department_id=&cursor=&limit=`, `GET /users/{id}` | `user.view` (scope filter); everyone may view their own account | page through people by name (deactivated and invited ones included), view one (built, Z3). `department_id` keeps only the people whose home department it is, for the department week's unscheduled people (#86): it only narrows the scope filter, never widens it; another company's department answers 404; a bookmark must be someone in that department |
 | `POST /users` `{display_name, email, department_id, manager_id}` | `user.manage` | create an account with no password yet; `manager_id` is who they report to, required unless Owner (built, Z3) |
 | `PATCH /users/{id}` | `user.manage`, above the person | change name, email, or home department (built, Z3) |
 | `POST /users/{id}/deactivate`, `POST /users/{id}/reactivate` | `user.manage`, above the person | change account state; deactivation answers with `upcoming_shift_ids` (built, Z3) |

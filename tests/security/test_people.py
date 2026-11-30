@@ -228,6 +228,80 @@ def test_a_manager_never_sees_people_outside_their_scope(people: ShiftSetup) -> 
     assert peek.status_code == 422
 
 
+# --- #86: the people of one department (I1, I2, T3) ------------------------------------
+
+
+def _listed(client: TestClient, department_id: object) -> set[str]:
+    """The IDs of the people the client sees when it asks for one department."""
+    answer = client.get("/api/users", params={"department_id": str(department_id), "limit": 200})
+    assert answer.status_code == 200, answer.text
+    return {item["id"] for item in answer.json()["items"]}
+
+
+def test_the_department_filter_lists_only_that_departments_people(people: ShiftSetup) -> None:
+    owner = people.browser("owner")
+    kitchen = {"chef", "ana", "cara", "newbie", "gone"}  # home department Kitchen
+    assert _listed(owner, people.ids["kitchen"]) == {str(people.ids[n]) for n in kitchen}
+    # Each person keeps the shape the department week reads.
+    first = owner.get("/api/users", params={"department_id": str(people.ids["kitchen"])})
+    assert {"id", "display_name"} <= set(first.json()["items"][0])
+
+
+def test_another_companys_department_answers_404_and_names_nobody(people: ShiftSetup) -> None:
+    owner = people.browser("owner")
+    answer = owner.get("/api/users", params={"department_id": str(people.ids["b_kitchen"])})
+    assert answer.status_code == 404
+    assert str(people.ids["b_ana"]) not in answer.text and "summit" not in answer.text
+    # The same answer as a department that exists nowhere, so it tells nothing.
+    nowhere = owner.get("/api/users", params={"department_id": str(uuid.uuid4())})
+    assert nowhere.status_code == 404 and nowhere.json() == answer.json()
+
+
+def test_the_filter_never_widens_a_managers_scope(people: ShiftSetup) -> None:
+    # The chef manages Kitchen only: asking for Front shows none of Front's people.
+    chef = people.browser("chef")
+    front = {"owner", "admin", "lead", "ben", "dana"}
+    assert not _listed(chef, people.ids["front"]) & {str(people.ids[n]) for n in front}
+    # The lead manages the Weekend Crew team: of Front's people only its member Ben.
+    lead = people.browser("lead")
+    assert str(people.ids["ben"]) in _listed(lead, people.ids["front"])
+    assert str(people.ids["dana"]) not in _listed(lead, people.ids["front"])
+
+
+def test_without_user_view_the_filter_is_refused(people: ShiftSetup) -> None:
+    ana = people.browser("ana")
+    answer = ana.get("/api/users", params={"department_id": str(people.ids["kitchen"])})
+    assert answer.status_code == 403
+
+
+def test_a_bookmark_from_another_department_is_refused(people: ShiftSetup) -> None:
+    from app.modules.org.repository import encode_cursor
+
+    owner = people.browser("owner")
+    # Dana is someone the owner sees, but not in Kitchen: her place in the name order
+    # must not be used to page through Kitchen.
+    peek = owner.get(
+        "/api/users",
+        params={
+            "department_id": str(people.ids["kitchen"]),
+            "cursor": encode_cursor(people.ids["dana"]),
+        },
+    )
+    assert peek.status_code == 422
+    # Paging inside the department works: one person a page, every Kitchen person once.
+    seen, cursor = [], None
+    while True:
+        params = {"department_id": str(people.ids["kitchen"]), "limit": 1}
+        if cursor:
+            params["cursor"] = cursor
+        page = owner.get("/api/users", params=params).json()
+        seen += [item["id"] for item in page["items"]]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert sorted(seen) == sorted(_listed(owner, people.ids["kitchen"])) and len(seen) == 5
+
+
 # --- E8: forged and signed-out requests ------------------------------------------------
 
 

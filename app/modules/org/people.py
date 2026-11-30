@@ -48,6 +48,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from app.audit import Actor, record
@@ -91,22 +92,39 @@ def is_locked(person: User) -> bool:
 
 
 def list_people(
-    db: Session, user: User, *, cursor: str | None, limit: int
+    db: Session,
+    user: User,
+    *,
+    department_id: uuid.UUID | None = None,
+    cursor: str | None,
+    limit: int,
 ) -> tuple[list[User], str | None]:
-    """One page of the people the user may see, by name, and the next page's bookmark."""
+    """One page of the people the user may see, by name, and the next page's bookmark.
+    With department_id, only the people whose home department it is (#86)."""
     # 1. Permission somewhere at all: an employee without user.view gets 403, not an
     #    empty list that looks like a company without people.
     authorize(db, user, "user.view")
     # 2. Where: the scope filter, the same rules as authorize() on one person.
     visible = scope_filter(db, user, "user.view", ScopeColumns(User.department_id, User.id))
+    # 2b. The department filter only narrows that condition (AND), so it can never show
+    #     anyone the scope filter hides. The department must be the company's own: the
+    #     lookup goes through the company filter, so another company's answers 404, as
+    #     any other company's ID does. An archived one is allowed (its people still exist).
+    if department_id is not None:
+        if repository.department(db, department_id) is None:
+            raise NotFound()
+        visible = and_(visible, User.department_id == department_id)
 
     # 3. The bookmark is the last person's ID; they must still be someone the user sees,
-    #    so a bookmark cannot be used to learn where anyone else sorts.
+    #    and in the department asked for, so a bookmark cannot be used to learn where
+    #    anyone else sorts.
     after = None
     if cursor is not None:
         person_id = repository.decode_cursor(cursor)
         found = repository.person(db, person_id) if person_id is not None else None
         if found is None or not _may_see(db, user, found):
+            raise Invalid("This cursor is not valid.")
+        if department_id is not None and found.department_id != department_id:
             raise Invalid("This cursor is not valid.")
         after = found.display_name, found.id
 

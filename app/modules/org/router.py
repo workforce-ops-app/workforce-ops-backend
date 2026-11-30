@@ -15,7 +15,7 @@ method says what to do with it, and the status code says how it went:
     POST   /api/teams/{id}/archive                            200  archive
     POST   /api/teams/{id}/members  {user_id}                 201  add someone
     DELETE /api/teams/{id}/members/{user_id}                  204  take someone off
-    GET    /api/users[?cursor=]                               200  list (paged)
+    GET    /api/users[?department_id=][&cursor=]             200  list (paged)
     GET    /api/users/{id}                                    200  one person
     POST   /api/users  {display_name, email, department_id,  201  create an account
                         manager_id?}
@@ -236,11 +236,15 @@ def _one_person(db: Database, viewer: User, item: User) -> UserOut:
 def list_people(
     current: SignedInPerson,
     db: Database,
+    department_id: uuid.UUID | None = None,
     cursor: Annotated[str | None, Query(max_length=200)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> UserPage:
-    """The people the signed-in person may see (user.view, limited to its scope)."""
-    rows, next_cursor = people.list_people(db, current.user, cursor=cursor, limit=limit)
+    """The people the signed-in person may see (user.view, limited to its scope),
+    optionally only those whose home department is department_id."""
+    rows, next_cursor = people.list_people(
+        db, current.user, department_id=department_id, cursor=cursor, limit=limit
+    )
     teams_by_person = people.teams_of(db, rows)
     # Worked out once for the whole page, not once per person.
     above = people.above_test(db, current.user)
