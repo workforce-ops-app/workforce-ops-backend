@@ -23,6 +23,7 @@ from sqlalchemy import select, update
 from app.audit import Actor
 from app.audit.models import AuditEvent
 from app.db.base import utcnow
+from app.modules.org.models import Department
 from app.modules.schedules.models import Shift
 from app.modules.time_off.models import CoverageOffer, TimeOffRequest
 from app.settings.service import change_setting
@@ -433,6 +434,34 @@ def test_the_offerable_list_has_only_requests_you_could_answer(people: ShiftSetu
     # Once it went up, it is no longer anyone's card.
     assert people.browser("ana").post(f"{URL}/{request_id}/send-up").status_code == 200
     assert people.browser("ben").get(f"{URL}/offerable").json()["items"] == []
+
+
+def test_the_card_carries_the_shift_zone_and_the_requested_days_span(people: ShiftSetup) -> None:
+    # Review of frontend #113 (#232): with Kitchen on Denver time and the company on
+    # Chicago time, the coworker's card showed the shift an hour off and offered swaps the
+    # check refuses, because it could not know either zone.
+    denver = ZoneInfo("America/Denver")
+    with people.db() as db:
+        db.execute(
+            update(Department)
+            .where(Department.id == people.ids["kitchen"])
+            .values(timezone=denver.key)
+        )
+        db.commit()
+    request_id, shift = setup_request(people)
+    [card] = people.browser("ben").get(f"{URL}/offerable").json()["items"]
+    # The shift in its own zone, the one the schedule shows it in.
+    assert [(s["id"], s["timezone"]) for s in card["shifts"]] == [(shift, denver.key)]
+    # Days 5 and 6 as whole days in ana's workplace zone (Kitchen, Denver), in UTC: the
+    # span the swap check refuses (offer_problem, step 3).
+    first = datetime.combine(day(5).date(), datetime.min.time(), denver)
+    after = datetime.combine(day(7).date(), datetime.min.time(), denver)
+    assert card["days_start"] == iso(first.astimezone(UTC))
+    assert card["days_end"] == iso(after.astimezone(UTC))
+    # The request page gives the shift's zone too, to the employee and the coworker alike.
+    for who in ("ana", "ben"):
+        detail = people.browser(who).get(f"{URL}/{request_id}").json()
+        assert [s["timezone"] for s in detail["affected_shifts"]] == [denver.key]
 
 
 # --- After it went up, and taking an answer back ---------------------------------------

@@ -38,6 +38,7 @@ from app.auth.dependencies import Database, SignedInPerson
 from app.modules.org.models import User
 from app.modules.schedules.models import Shift
 from app.modules.time_off import offers, service
+from app.modules.time_off.days import days_span, zone_of
 from app.modules.time_off.models import CoverageOffer, TimeOffRequest
 from app.modules.time_off.schemas import (
     AffectedShift,
@@ -122,7 +123,11 @@ def _out(
 
 def _shift(item: Shift) -> AffectedShift:
     return AffectedShift(
-        id=item.id, department_id=item.department_id, starts_at=item.starts_at, ends_at=item.ends_at
+        id=item.id,
+        department_id=item.department_id,
+        starts_at=item.starts_at,
+        ends_at=item.ends_at,
+        timezone=item.timezone,
     )
 
 
@@ -244,16 +249,32 @@ def offerable(current: SignedInPerson, db: Database) -> OfferableList:
     """Coworkers' collecting requests with a shift the user could take (coverage.md)."""
     found = offers.offerable(db, current.user)
     names = _names(db, {item.request.employee_id for item in found})
-    return OfferableList(
-        items=[
+    # Each employee asking, loaded once, for their workplace zone (days_start, days_end).
+    employee_ids = {item.request.employee_id for item in found}
+    employees = (
+        {u.id: u for u in db.scalars(select(User).where(User.id.in_(employee_ids)))}
+        if employee_ids
+        else {}
+    )
+    items = []
+    for item in found:
+        # The requested days as the swap check sees them: whole days in the employee's
+        # workplace zone (offers.offer_problem, step 3), as UTC moments.
+        start, end = days_span(
+            zone_of(db, employees[item.request.employee_id]),
+            item.request.first_day,
+            item.request.last_day,
+        )
+        items.append(
             Offerable(
                 request=_for_coworker(_out(item.request, False, names)),
                 shifts=[_shift(s) for s in item.shifts],
                 answers=_offers(db, item.answers),
+                days_start=start,
+                days_end=end,
             )
-            for item in found
-        ]
-    )
+        )
+    return OfferableList(items=items)
 
 
 @router.get("/{request_id}")
