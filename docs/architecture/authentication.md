@@ -117,10 +117,13 @@ Three defenses, so one mistake is not enough:
 | Company sign-ups per address | 5 per hour | memory of the API process |
 | Company sign-ups on the platform | 200 new companies per hour | database: companies created in the last hour, counted under the platform audit chain's lock ([sign-up](../features/organization.md#company-sign-up)) |
 | Requests per session | 300 per minute | memory of the API process |
+| Requests per person, over all their sessions | 600 per minute (#94) | memory of the API process |
+| Sessions open at once per account | 10; the 11th sign-in ends the least recently used one (#94) | `sessions` table, checked at sign-in while the person's row is locked |
 
-- A locked account gets the same answer as any failed sign-in (see [signing in](#signing-in)), so a lock does not reveal that the account exists. Only the rate limits (per address, per session, and the platform sign-up limit) answer **429**, since they do not depend on which account was tried.
+- A locked account gets the same answer as any failed sign-in (see [signing in](#signing-in)), so a lock does not reveal that the account exists. Only the rate limits (per address, per session, per person, and the platform sign-up limit) answer **429**, since they do not depend on which account was tried.
 - **What counts:** every wrong password for an existing account: at sign-in, at re-entry, and as the current password when changing it. Attempts on accounts without a password or deactivated ones are refused but not counted (there is no password to guess).
 - **While locked**, the password is not tried at all, not even the right one: the dummy hash takes the real one's place, so the answer takes the same time, and guesses made during a lock are neither tried nor counted. Re-entry while locked answers 403 "Too many wrong passwords" (the person is signed in, so this reveals nothing new).
+- **Sessions per account:** a sign-in past the 10th open session ends the least recently used one instead of being refused. Refusing would let someone who knows the password keep the real person out by filling the slots; this way the newest sign-in always works, and the session it bumps out is signed out like any ended session. The per-person request limit exists for the same reason: without it, signing in ten times would give one account ten times the per-session limit.
 - **Locks are at the 5th, 10th, and each failure from the 15th on**; failures between those steps are counted but do not lock again.
 - **"24 hours without failures"** is read from `users.updated_at`, which a failure sets. Another change to the account since then (a new name, say) only delays the reset, the cautious direction; this keeps the slice free of a migration.
 - **Attempts on one account take turns:** sign-in and re-entry lock the person's row before reading the count, so guesses sent at the same moment are each counted. `scripts/check_migrations.py` tries six at once on MySQL.

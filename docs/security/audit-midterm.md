@@ -28,7 +28,7 @@ Fixes are tracked as AU2 in workforce-ops-app/.github#56. A finding enters the [
 |---|---|---|---|
 | **A1** Refused requests are not logged: a 403, a cross-company 404, or a forged request leaves no trace, and application log lines do not say who sent a request or from where | V16.2.1, V16.3.2, V16.3.3 | medium: an attack in progress (probing IDs, forged requests) cannot be seen or investigated | #92 (fixed since: one log line per refusal, and every line names the request, person, and address; [security controls](security-controls.md)) |
 | **A2** Sensitive data has no protection levels, and the keys have no written lifecycle (creation, rotation, retirement) | V11.1.1, V14.1.1, V14.1.2, V14.2.4 | low: the protections exist, but nothing says which data needs which, or how a leaked key is replaced | #93 |
-| **A3** Limits on use are not defined: requests per person or overall, sessions per account, which functions are expensive, and query time limits | V2.1.3, V2.4.1, V7.1.2, V15.1.3 | low: a signed-in person can send unlimited requests and open unlimited sessions | #94 |
+| **A3** Limits on use are not defined: requests per person or overall, sessions per account, which functions are expensive, and query time limits | V2.1.3, V2.4.1, V7.1.2, V15.1.3 | low: a signed-in person can send unlimited requests and open unlimited sessions | #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) |
 | **A4** Sign-in uses a password only; ASVS Level 2 expects a second factor. Two-factor sign-in is a stretch item, so the deviation must be recorded | V6.3.3 | medium: a stolen password is enough to sign in | workforce-ops-app/.github#71 |
 | **A5** No time frames for fixing vulnerable dependencies, and no software bill of materials | V15.1.1, V15.1.2 | low: dependency checks run, but nothing says how fast a finding must be fixed | workforce-ops-app/.github#72 |
 | Sign-in has no lockouts or rate limits yet | V6.3.1, V2.4.1, V15.2.2 | high: passwords can be guessed without limit, and sign-in can be flooded | #50 (planned, Final demo milestone) |
@@ -113,7 +113,7 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 |---|---|---|---|---|
 | V2.1.1 | 1 | Input validation rules are documented | Pass | [schedules](../features/schedules.md), [authentication](../architecture/authentication.md) (passwords), and the request schemas |
 | V2.1.2 | 2 | Rules for combined fields are documented | Pass | A shift ends after it starts, lasts at most 12 hours, and is not in the past ([schedules](../features/schedules.md)) |
-| V2.1.3 | 2 | Business limits are documented per user and overall | **Fail** | Per-request limits are documented (31 days, 200 items, 12 hours); limits per person and across the application are only designed for sign-in. A3: #94 |
+| V2.1.3 | 2 | Business limits are documented per user and overall | **Fail** | Per-request limits are documented (31 days, 200 items, 12 hours); limits per person and across the application are only designed for sign-in. A3: #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) |
 | V2.2.1 | 1 | Input is checked against expected values | Pass | Typed UUIDs, dates with offsets, lengths, `extra="forbid"` (`app/modules/schedules/schemas.py`) |
 | V2.2.2 | 1 | Validation happens on the server | Pass | All rules are in the service layer; the frontend's checks are convenience only |
 | V2.2.3 | 2 | Related fields are checked together | Pass | Start and end, the person's department or team, overlapping shifts (`app/modules/schedules/service.py`) |
@@ -121,7 +121,7 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 | V2.3.2 | 2 | Documented business limits are enforced | Pass | 12-hour shifts, no past shifts, no double booking, ended and cancelled shifts locked; `tests/unit/test_shifts_api.py` |
 | V2.3.3 | 2 | Business operations are transactions | Pass | Each action and its audit entry commit together or not at all (`app/audit/record.py`) |
 | V2.3.4 | 2 | Limited resources cannot be double-booked | Pass | The person's row is locked (`SELECT ... FOR UPDATE`) while overlaps are checked (`repository.person`) |
-| V2.4.1 | 2 | Anti-automation against excessive calls | **Fail** | No rate limits on any endpoint yet. Sign-in: #50; other endpoints: A3: #94 |
+| V2.4.1 | 2 | Anti-automation against excessive calls | **Fail** | No rate limits on any endpoint yet. Sign-in: #50; other endpoints: A3: #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) |
 
 ### V3 Web Frontend Security
 
@@ -207,7 +207,7 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 | ID | L | Requirement (summary) | Result | Where it is checked |
 |---|---|---|---|---|
 | V7.1.1 | 2 | Idle and absolute session limits are documented and justified | Pass | 1 hour idle, 30 days at most ([0027](https://github.com/workforce-ops-app/.github/blob/main/docs/decisions/0027-authentication-and-sessions.md), [authentication](../architecture/authentication.md)) |
-| V7.1.2 | 2 | Concurrent sessions per account are documented | **Fail** | Not documented; in practice unlimited. A3: #94 |
+| V7.1.2 | 2 | Concurrent sessions per account are documented | **Fail** | Not documented; in practice unlimited. A3: #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) |
 | V7.1.3 | 2 | Federated session lifetimes | N/A | No federation |
 | V7.2.1 | 1 | Session tokens are checked on the server | Pass | Hashed and looked up on every request (`app/auth/sessions.py::load_session`) |
 | V7.2.2 | 1 | Session tokens are generated, not static keys | Pass | A new random token per sign-in |
@@ -241,7 +241,7 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 
 | ID | L | Requirement (summary) | Result | Where it is checked |
 |---|---|---|---|---|
-| V11.1.1 | 2 | Key management policy and lifecycle | **Fail** | Keys are separate and kept out of the database, but creation, rotation, and retirement are not written down. A2: #93 |
+| V11.1.1 | 2 | Key management policy and lifecycle | **Fail** | Keys are separate and kept out of the database, but creation, rotation, and retirement are not written down. A2: #93 (since written: [key lifecycle](security-controls.md#key-lifecycle)) |
 | V11.1.2 | 2 | Cryptographic inventory | Pass | Added by this audit: [security controls: cryptography](security-controls.md#cryptography) |
 | V11.2.1 | 2 | Validated crypto libraries | Pass | argon2-cffi, Python's `hashlib`, `hmac`, `secrets` (OpenSSL) |
 | V11.2.2 | 2 | Crypto agility | Pass | Argon2id settings are stored in each hash and upgraded at sign-in; audit entries store their key ID |
@@ -292,12 +292,12 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 
 | ID | L | Requirement (summary) | Result | Where it is checked |
 |---|---|---|---|---|
-| V14.1.1 | 2 | Sensitive data is identified and classified | **Fail** | The threat model lists what we protect, but no protection levels. A2: #93 |
-| V14.1.2 | 2 | Each protection level has requirements | **Fail** | As above. A2: #93 |
+| V14.1.1 | 2 | Sensitive data is identified and classified | **Fail** | The threat model lists what we protect, but no protection levels. A2: #93 (since written: [data classification](data-classification.md)) |
+| V14.1.2 | 2 | Each protection level has requirements | **Fail** | As above. A2: #93 (since written: [data classification](data-classification.md)) |
 | V14.2.1 | 1 | No sensitive data in URLs | Pass | Session in a cookie, password in the body |
 | V14.2.2 | 2 | No sensitive data cached in server components | Pass | `Cache-Control: no-store` on every answer; `tests/security/test_no_store.py` |
 | V14.2.3 | 2 | No sensitive data sent to third parties | Pass | No trackers; the CSP allows only our own origin |
-| V14.2.4 | 2 | Controls per protection level are implemented | **Fail** | Depends on V14.1.1. A2: #93 |
+| V14.2.4 | 2 | Controls per protection level are implemented | **Fail** | Depends on V14.1.1. A2: #93 (since written: each level's controls and how they were checked, [data classification](data-classification.md)) |
 | V14.3.1 | 1 | Authenticated data is cleared from the client at the end | Pass | The frontend keeps session data in memory only; answers are `no-store` |
 | V14.3.2 | 2 | Anti-caching headers | Pass | `no-store` (`app/core/caching.py`) |
 | V14.3.3 | 2 | No sensitive data in browser storage | Pass | The frontend writes nothing to browser storage (frontend `js/core/session.js`) |
@@ -308,7 +308,7 @@ Each Level 1 and Level 2 requirement of the chapters in scope. The requirement c
 |---|---|---|---|---|
 | V15.1.1 | 1 | Remediation time frames for vulnerable components | **Fail** | Dependabot and `pip-audit` run, but no time frames are written down. A5: workforce-ops-app/.github#72 |
 | V15.1.2 | 2 | Software bill of materials (SBOM) | **Fail** | None kept. A5: workforce-ops-app/.github#72 |
-| V15.1.3 | 2 | Resource-heavy functions are documented | **Fail** | Not written down (sign-in hashing, lists). A3: #94 |
+| V15.1.3 | 2 | Resource-heavy functions are documented | **Fail** | Not written down (sign-in hashing, lists). A3: #94 (fixed after the midterm: [limits on use](security-controls.md#limits-on-use)) |
 | V15.2.1 | 1 | Components within the remediation time frames | Pass | `pip-audit` finds no known vulnerabilities (local CI, 2026-10-12) |
 | V15.2.2 | 2 | Defenses for resource-heavy functions | **Fail** | Lists are bounded (31 days, 200 items) but sign-in is not; #50 and #85 |
 | V15.2.3 | 2 | Production has only required functionality | Pass | Tests, scripts, and API docs are not in production |

@@ -121,6 +121,14 @@ def test_the_api_container_does_not_hold_the_migrations_password() -> None:
     assert not [name for name in names if name.startswith("MIGRATIONS_DATABASE")]
 
 
+def test_the_api_container_is_given_the_previous_audit_keys_setting() -> None:
+    # After an audit key rotation, the old keys reach the API through
+    # AUDIT_PREVIOUS_KEYS, or entries they signed fail verification (review of #218). The
+    # integration stack has not rotated, so the setting is there and empty.
+    names = compose_exec("api", "env").splitlines()
+    assert "AUDIT_PREVIOUS_KEYS=" in names
+
+
 def test_api_container_does_not_run_as_root() -> None:
     # `id -u` prints the user number the container runs as; 0 would be root.
     # A break-in through the API must not get root inside the container.

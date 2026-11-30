@@ -560,6 +560,8 @@ The application's database user may only insert and read rows here.
 
 Security events are removed by the nightly `app/jobs/remove_old_security_events.py`. Sessions and links are removed as they end when that person acts again (sign-in, sign-out, a new link), and for everyone else by the nightly `app/jobs/remove_ended_sign_ins.py` (`app/auth/cleanup.py`, finding #217), in every company. Both run on the host as `docker compose exec -T api python -m app.jobs.<name>` until the application has its own background jobs.
 
+The protection level of each kind of data, and the rules that come with it, are in the [data classification](../security/data-classification.md).
+
 ## Adding a table
 
 1. Decide whether it is company-owned (almost always yes). If so, follow the company-ownership convention and register the model with the tenant filter (the coverage test fails otherwise).

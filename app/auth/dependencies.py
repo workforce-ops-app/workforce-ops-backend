@@ -22,8 +22,9 @@ Database = Annotated[Session, Depends(get_session)]
 
 def signed_in(request: Request, db: Database) -> Current:
     """The signed-in person of this request, or 401 Unauthorized. Each session may make
-    at most 300 requests a minute; past that the answer is 429 (app/auth/limits.py), so a
-    stolen or runaway session cannot flood the API."""
+    at most 300 requests a minute, and each person 600 over all their sessions; past
+    either the answer is 429 (app/auth/limits.py), so a stolen or runaway session cannot
+    flood the API, and signing in again does not raise the limit (#94)."""
     current = load_session(db, request.cookies.get(COOKIE_NAME))
     if current is None:
         raise HTTPException(status_code=401, detail="Sign in first.")
@@ -34,7 +35,9 @@ def signed_in(request: Request, db: Database) -> Current:
         request.scope.setdefault("state", {}),
         Identity(current.session.id, current.company_id, current.user.id),
     )
-    request.app.state.limits.requests_per_session.hit(current.session.id)
+    limits = request.app.state.limits
+    limits.requests_per_session.hit(current.session.id)
+    limits.requests_per_person.hit(current.user.id)
     return current
 
 
