@@ -74,7 +74,20 @@ ORG_TABLES = [
 # company (1:00 in Chicago, midnight in Denver), so every shift of the two weeks is ahead.
 NOW = datetime(2026, 10, 5, 6, 0, tzinfo=UTC)
 # Fourteen days from a Monday: the weekly pattern twice.
-SHIFTS_PER_COMPANY = 2 * len(seed_demo.WEEK_PATTERN)
+# NOW is a Monday: the week pattern repeats for DEMO_DAYS days from it (#235: about two
+# months, so the last week is partial).
+SHIFTS_PER_COMPANY = sum(
+    1
+    for day in range(seed_demo.DEMO_DAYS)
+    for item in seed_demo.WEEK_PATTERN
+    if item.weekday == day % 7
+)
+OPEN_PER_COMPANY = sum(
+    1
+    for day in range(seed_demo.DEMO_DAYS)
+    for item in seed_demo.WEEK_PATTERN
+    if item.weekday == day % 7 and item.worker is None
+)
 # Parts of the summary line the script prints for each company.
 ADDED = f"{SHIFTS_PER_COMPANY} shifts added"
 NO_PASSWORD = "no DEMO_PASSWORD, so no one can sign in"
@@ -474,16 +487,16 @@ def test_each_company_gets_two_alike_weeks_of_shifts(engine: Engine) -> None:
             )
         )
         # From today, in the company's own time zone (stored moments are UTC without a
-        # zone), for 14 days.
+        # zone), for DEMO_DAYS days.
         zone = ZoneInfo(shifts[0].timezone)
         first_local = shifts[0].starts_at.replace(tzinfo=UTC).astimezone(zone)
         last_local = shifts[-1].starts_at.replace(tzinfo=UTC).astimezone(zone)
         assert first_local.date() == NOW.astimezone(zone).date() == date(2026, 10, 5)
-        assert last_local.date() == date(2026, 10, 18)
+        assert last_local.date() == date(2026, 10, 5) + timedelta(days=seed_demo.DEMO_DAYS - 1)
 
     # Built alike: the same number of shifts and open shifts, in the same two departments.
     assert summaries[0] == summaries[1]
-    assert summaries[0] == (SHIFTS_PER_COMPANY, 6, ["Front of House", "Kitchen"])
+    assert summaries[0] == (SHIFTS_PER_COMPANY, OPEN_PER_COMPANY, ["Front of House", "Kitchen"])
 
 
 def test_shifts_start_at_local_times_in_each_company_zone(engine: Engine) -> None:
@@ -528,7 +541,15 @@ def test_shifts_that_already_ended_are_never_created(
     added = seed_demo.seed_shifts(engine, plan, wednesday_afternoon)
 
     shifts = shifts_of(engine, company_ids(engine)[plan.name])
-    assert added == len(shifts) == SHIFTS_PER_COMPANY - 1
+    # From a Wednesday (weekday 2) the DEMO_DAYS days hold a different mix of weekdays
+    # than from a Monday, so count them from this start; then one is over.
+    from_wednesday = sum(
+        1
+        for day in range(seed_demo.DEMO_DAYS)
+        for item in seed_demo.WEEK_PATTERN
+        if item.weekday == (day + 2) % 7
+    )
+    assert added == len(shifts) == from_wednesday - 1
     stored_now = wednesday_afternoon.replace(tzinfo=None)
     assert all(s.ends_at > stored_now for s in shifts)
     # The first one kept is Wednesday's 15:00 shift (20:00 UTC).
@@ -1082,11 +1103,12 @@ def test_each_company_gets_a_time_off_request_in_every_state(
         assert statuses == {
             # Denied (day 4), then waiting (day 10).
             name(seed_demo.FRONT_A): ["denied", "pending"],
-            # Moved up: the crew lead denied, the Kitchen manager approved. Then (day 11)
-            # the one asked with offers, already sent up (DEMO_COVERAGE).
-            name(seed_demo.KITCHEN_A): ["escalated", "pending"],
-            # Asked with offers and still collecting (day 2), then approved (day 8).
-            name(seed_demo.KITCHEN_B): ["collecting", "approved"],
+            # Moved up: the crew lead denied, the Kitchen manager approved. Then the two
+            # asked with offers (DEMO_COVERAGE): still collecting (day 40), and already sent
+            # up (day 47).
+            name(seed_demo.KITCHEN_A): ["escalated", "collecting", "pending"],
+            # Approved (day 8), then waiting on Valentine's Day.
+            name(seed_demo.KITCHEN_B): ["approved", "pending"],
             # Tomorrow's, not reviewed yet, then the cancelled one (day 5).
             name(seed_demo.FRONT_B): ["pending", "cancelled"],
         }
@@ -1220,18 +1242,20 @@ def test_a_time_off_step_the_application_refuses_stops_the_seed_and_keeps_none(
 def test_the_coverage_demo_has_offers_from_kitchen_coworkers_only(
     engine: Engine, real_clock: datetime
 ) -> None:
-    """DEMO_COVERAGE: Cara's request collects a cover, a swap, and a decline; Ben's went up
-    with a cover. Every offer is by a Kitchen coworker, through the offers service, and
-    nothing on the schedule moved (choosing happens at approval)."""
+    """DEMO_COVERAGE (#235): Ben's collecting request has Cara's swap, the Kitchen manager's
+    cover, and the crew lead's decline; his other went up with Cara's swap. Every offer is
+    by a Kitchen coworker, through the offers service, and nothing on the schedule moved
+    (choosing happens at approval). Cara gives shifts at least swap_from days out, so a
+    manager can still approve the swap weeks later."""
     seed_demo.seed(engine, DEMO_PASSWORD, real_clock)
     for plan in seed_demo.DEMO_COMPANIES:
         company_id = company_ids(engine)[plan.name]
         found = requests_of(engine, company_id)
         cara = plan.people[seed_demo.KITCHEN_B].name
         ben = plan.people[seed_demo.KITCHEN_A].name
-        collecting = next(r for r in found[cara] if r.status == "collecting")
-        sent_up = next(r for r in found[ben] if r.offers_close_at is not None)
-        assert sent_up.status == "pending" and sent_up.sent_up_at is not None
+        collecting = next(r for r in found[ben] if r.status == "collecting")
+        sent_up = next(r for r in found[ben] if r.sent_up_at is not None)
+        assert sent_up.status == "pending"
         with Session(engine) as session:
             set_company(session, company_id)
             names = {u.id: u.display_name for u in session.scalars(select(User))}
@@ -1240,6 +1264,7 @@ def test_the_coverage_demo_has_offers_from_kitchen_coworkers_only(
                 select(Department.id).where(Department.name == "Kitchen")
             ).one()
             offers = list(session.scalars(select(CoverageOffer)))
+            starts = {s.id: s.starts_at for s in session.scalars(select(Shift))}
             moved = session.scalars(
                 select(AuditEvent).where(
                     AuditEvent.action == "shift.assigned", AuditEvent.company_id == company_id
@@ -1250,13 +1275,29 @@ def test_the_coverage_demo_has_offers_from_kitchen_coworkers_only(
             for o in offers
             if o.time_off_request_id == collecting.id
         }
-        # The decline always fits; the cover and swap fit every week the plan allows.
-        assert (plan.people[seed_demo.CREW_LEAD].name, "decline") in answers
-        assert (ben, "cover") in answers
-        assert (plan.people[seed_demo.KITCHEN_MANAGER].name, "swap") in answers
+        assert answers == {
+            (cara, "swap"),
+            (plan.people[seed_demo.KITCHEN_MANAGER].name, "cover"),
+            (plan.people[seed_demo.CREW_LEAD].name, "decline"),
+        }
         assert {
             (names[o.offered_by], o.answer) for o in offers if o.time_off_request_id == sent_up.id
-        } == {(cara, "cover")}
+        } == {(cara, "swap")}
+        # Every swap gives one of Cara's shifts at least four weeks out.
+        earliest = datetime.now(UTC).replace(tzinfo=None) + timedelta(days=27)
+        swaps = [o for o in offers if o.answer == "swap"]
+        assert len(swaps) == 2
+        # Two different shifts: approving one swap leaves the other valid.
+        assert len({o.swap_shift_id for o in swaps}) == 2
+        assert all(starts[o.swap_shift_id] >= earliest for o in swaps)
         assert all(homes[o.offered_by] == kitchen for o in offers)
         assert all(o.status == "offered" for o in offers)
         assert not [e for e in moved if (e.details or {}).get("offer_id")]
+
+
+def test_a_fixed_day_is_the_next_one_at_least_a_week_away() -> None:
+    # #235: Valentine's Day, this year while it is a week or more away, else next year.
+    assert seed_demo.first_day_of(0, (2, 14), date(2026, 12, 4)) == date(2027, 2, 14)
+    assert seed_demo.first_day_of(0, (2, 14), date(2027, 1, 10)) == date(2027, 2, 14)
+    assert seed_demo.first_day_of(0, (2, 14), date(2027, 2, 10)) == date(2028, 2, 14)
+    assert seed_demo.first_day_of(5, None, date(2026, 12, 4)) == date(2026, 12, 9)

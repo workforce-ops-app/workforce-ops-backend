@@ -29,8 +29,8 @@ Argon2id like any other (app/auth/passwords.py). Without it, the accounts have n
 and cannot sign in. The password itself is never written in the repository.
 
 Each person gets the role recorded below (Z1), with the starting roles. Each company then
-gets two weeks of shifts (SD1), from the day the script runs (in the company's time zone)
-for 14 days, so the demo always has a schedule ahead.
+gets about two months of shifts (SD1), from the day the script runs (in the company's time
+zone) for DEMO_DAYS (60) days, so the demo always has a schedule ahead.
 
 The shifts are created the way a manager creates them in the application: through the
 schedules service (create_shift), acting as the demo manager who plans each one. So every
@@ -309,8 +309,10 @@ WEEK_PATTERN = (
     ShiftPlan(6, "Front of House", "10:00", "18:00", FRONT_B, "Host"),
 )
 
-# How many days of shifts each company gets, starting on the day the script runs.
-DEMO_DAYS = 14
+# How many days of shifts each company gets, starting on the day the script runs. About
+# two months, so the coverage requests below (five to seven weeks out) fall on days with
+# shifts, and a live request in a demo has plenty of days to choose from (#235).
+DEMO_DAYS = 60
 
 
 # --- Demo announcements (AN3) ---------------------------------------------------------
@@ -403,6 +405,21 @@ class TimeOffPlan:
     # reviewers are worked out by the application (review.py), so each step must be by
     # someone it allows, or the script stops and says which one.
     steps: tuple[tuple[int, str, str | None], ...] = ()
+    # A fixed day instead of starts_in, as (month, day): the next one at least a week
+    # away, so it is always ahead of the demo (#235: Valentine's Day).
+    on: tuple[int, int] | None = None
+
+
+def first_day_of(starts_in: int, on: tuple[int, int] | None, today: date) -> date:
+    """The first day of a demo request: `on` (month, day) next time it is at least a week
+    away, or else `starts_in` days from today."""
+    if on is None:
+        return today + timedelta(days=starts_in)
+    month, day = on
+    candidate = date(today.year, month, day)
+    if candidate < today + timedelta(days=7):
+        candidate = date(today.year + 1, month, day)
+    return candidate
 
 
 # One request in every state the screens show (time-off.md, states), the same in both
@@ -443,6 +460,15 @@ DEMO_TIME_OFF = (
     # Asked for tomorrow and reviewed by nobody: waiting today, and from tomorrow declined
     # as not reviewed in time, which is why a demo database is seeded a few days ahead.
     TimeOffPlan(FRONT_B, starts_in=1, days=1, reason="Doctor's appointment"),
+    # Waiting for review on a fixed day, Valentine's Day, so it is still waiting weeks
+    # later (#235). Shifts end before February, so no shift is on it.
+    TimeOffPlan(
+        KITCHEN_B,
+        starts_in=0,
+        days=1,
+        reason="Valentine's Day dinner reservation",
+        on=(2, 14),
+    ),
 )
 
 
@@ -461,45 +487,64 @@ class CoveragePlan:
     # weekday the script runs. An answer no shift allows is left out.
     answers: tuple[tuple[int, str], ...] = ()
     send_up: bool = False  # the employee sends it up to the managers afterwards
+    # A swap gives only a shift that starts at least this many days from today. Approving
+    # checks the swap again, and a given shift that has started by then is refused, so a
+    # swap meant to be approved in a demo weeks later gives a later shift (#235).
+    swap_from: int = 0
 
 
-# Both in the Kitchen, the same in both companies. Cara's request is still collecting:
-# Ben offers to cover, the Kitchen manager offers a swap, and the crew lead declines; her
-# reviewer (the crew lead) can choose Ben's cover once she sends it up. Ben's request
-# already went up with Cara's cover offer, waiting for his managers. Five and three days:
-# Cara works four days a week and Ben four, so the days always hold one of their shifts.
-# Neither overlaps their requests in DEMO_TIME_OFF.
+# Both Ben's, in the Kitchen, the same in both companies (#235). One is still collecting:
+# Cara offers a swap, the Kitchen manager offers to cover, and the crew lead declines. The
+# other already went up with Cara's swap, waiting for his managers to approve it. Five and
+# almost seven weeks out, so a database seeded in early December still has both live
+# through the presentation week: offers close the day before the first day, and a request
+# sent up lapses only when its first day begins. Three days each: Ben works four days a
+# week, so any three days in a row hold one of his shifts. Cara gives shifts at least four
+# and five weeks out, so the swap still passes the check when a manager approves it in a
+# demo, and the two swaps give different shifts (approving one leaves the other valid).
+# Neither overlaps Ben's request in DEMO_TIME_OFF.
 DEMO_COVERAGE = (
     CoveragePlan(
-        KITCHEN_B,
-        starts_in=2,
-        days=5,
-        reason="Family trip",
-        answers=((KITCHEN_A, "cover"), (KITCHEN_MANAGER, "swap"), (CREW_LEAD, "decline")),
+        KITCHEN_A,
+        starts_in=40,
+        days=3,
+        reason="Family visiting from out of town",
+        answers=((KITCHEN_B, "swap"), (KITCHEN_MANAGER, "cover"), (CREW_LEAD, "decline")),
+        swap_from=28,
     ),
     CoveragePlan(
         KITCHEN_A,
-        starts_in=11,
+        starts_in=47,
         days=3,
         reason="Camping trip",
-        answers=((KITCHEN_B, "cover"),),
+        answers=((KITCHEN_B, "swap"),),
         send_up=True,
+        swap_from=35,
     ),
 )
 
 
 def _first_allowed_answer(
-    session: Session, request: TimeOffRequest, coworker: User, answer: str
+    session: Session,
+    request: TimeOffRequest,
+    coworker: User,
+    answer: str,
+    give_from: datetime | None = None,
 ) -> tuple[Shift, Shift | None] | None:
     """The first of the request's shifts (and, for a swap, the first of the coworker's own
-    shifts to give) that the application would accept for this answer, or None."""
+    shifts to give, starting at `give_from` or later) that the application would accept
+    for this answer, or None."""
     shifts = sorted(coverage.takeable(session, coworker, request), key=lambda s: s.starts_at)
     gives: list[Shift | None] = [None]
     if answer == "swap":
         gives = list(
             session.scalars(
                 select(Shift)
-                .where(Shift.employee_id == coworker.id, Shift.status == "scheduled")
+                .where(
+                    Shift.employee_id == coworker.id,
+                    Shift.status == "scheduled",
+                    Shift.starts_at >= (give_from or datetime.min),
+                )
                 .order_by(Shift.starts_at)
             )
         )
@@ -527,7 +572,11 @@ def _seed_coverage(session: Session, person: Callable[[int], User], company: str
             asked = time_off_service.ask(session, employee, body)
             for coworker_index, answer in item.answers:
                 coworker = person(coworker_index)
-                found = _first_allowed_answer(session, asked, coworker, answer)
+                # Shifts are stored in UTC without a zone (models), so the bound is too.
+                give_from = (datetime.now(UTC) + timedelta(days=item.swap_from)).replace(
+                    tzinfo=None
+                )
+                found = _first_allowed_answer(session, asked, coworker, answer, give_from)
                 if found is None:
                     continue  # no shift on these days allows it this week
                 shift, given = found
@@ -1156,7 +1205,7 @@ def seed_time_off(engine: Engine, plan: CompanyPlan) -> int:
             employee = person(item.employee)
             # Today where the employee works, as the service counts it.
             today = datetime.now(zone_of(session, employee)).date()
-            first = today + timedelta(days=item.starts_in)
+            first = first_day_of(item.starts_in, item.on, today)
             body = TimeOffCreate(
                 first_day=first,
                 last_day=first + timedelta(days=item.days - 1),
