@@ -145,6 +145,7 @@ Built in SD2 as `DEMO_TIME_OFF` in `scripts/seed_demo.py` (workforce-ops-app/wor
 | Ben Okafor | days 6 and 7 | Moving house | denied by Felix Grant, approved by Ana Diaz (his two managers) | moved up to Marcus Lee, the nearest manager above both |
 | Cara Lund | days 8 to 10 | Wedding | approved by Felix Grant, with a comment | approved; her shift on those days is open |
 | Diego Ruiz | days 10 and 11 | Family visit | | waiting for Priya Shah |
+| Cara Lund | Valentine's Day (February 14, the next one at least a week away) | Valentine's Day dinner reservation | | waiting for Felix Grant, for weeks (#235) |
 
 Each step (asking, each decision, cancelling) goes through this module's service as the person who takes it, exactly as on the website, so the same rules apply: only a current reviewer decides (worked out from the [reporting lines](organization.md#demo-data)), approving opens the shifts on those days with their `shift.opened` entries, and everything is audited under that person's name. The days count from the real today, since the application refuses days that have started, and the requests come right after the shifts (which they wait for). Added once per company; a step the application refuses stops the script and keeps none of that company's requests (`tests/unit/test_seed_demo.py`, checked also against MySQL).
 

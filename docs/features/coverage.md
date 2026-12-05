@@ -152,18 +152,20 @@ Unique `(company_id, time_off_request_id, shift_id, offered_by)`: one answer per
 ### Demo data
 
 In each company, two Kitchen requests asked with offers, through the services as the people involved:
-- one still **collecting**: one coworker offered to cover a shift, another offered a swap with one of their own shifts, and a third declined, so the demo shows the offers, sending it up, and choosing one;
-- one already **sent up**, with one cover offer, waiting for its reviewer.
+- one still **collecting**: one coworker offered a swap with one of their own shifts, another offered to cover, and a third declined, so the demo shows the offers, sending it up, and choosing one;
+- one already **sent up**, with one swap offer, waiting for its reviewers.
+
+Both are five to seven weeks out (#235), so a database seeded in early December still has them live through the final presentation week: offers close the day before the first day, and a request sent up lapses only when its first day begins. The shifts a swap gives are at least four weeks out (`swap_from`), because approving checks the swap again and refuses a given shift that has already started.
 Someone from another department gets no card (not eligible).
 
 Built in CV4 as `DEMO_COVERAGE` in `scripts/seed_demo.py`, after `DEMO_TIME_OFF` and in the same transaction (in Northwind Cafe; days counted from the day the script runs):
 
 | Who asks | Days | Reason | Offers | State |
 |---|---|---|---|---|
-| Cara Lund | days 2 to 6 | Family trip | Ben Okafor covers, Ana Diaz swaps one of her own shifts, Felix Grant declines | collecting; Felix Grant (her reviewer) can choose Ben's cover once she sends it up |
-| Ben Okafor | days 11 to 13 | Camping trip | Cara Lund covers | sent up; waiting for Felix Grant and Ana Diaz |
+| Ben Okafor | days 40 to 42 | Family visiting from out of town | Cara Lund swaps one of her own shifts (day 28 or later), Ana Diaz covers, Felix Grant declines | collecting; his reviewers can choose an offer once he sends it up |
+| Ben Okafor | days 47 to 49 | Camping trip | Cara Lund swaps one of her own shifts (day 35 or later, so not the one she offers above) | sent up; waiting for Felix Grant and Ana Diaz |
 
-Which shift each answer is about, and which shift a swap gives, are the first the application accepts (`offers.offer_problem`), since the shifts on those days depend on the weekday the script runs; an answer no shift allows that week is left out (with the demo shift pattern, every one fits). Ana's swap cannot be chosen by Felix, who may not edit her Morning Prep shift (`schedule.edit` is checked on every moved shift), which the demo can show.
+Which shift each answer is about, and which shift a swap gives, are the first the application accepts (`offers.offer_problem`), since the shifts on those days depend on the weekday the script runs; an answer no shift allows that week is left out (with the demo shift pattern, every one fits).
 
 ### Audit and security
 
