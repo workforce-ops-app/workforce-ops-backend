@@ -162,9 +162,9 @@ One row per finding (numbered as in the research results, F1 to F4). Severity as
 
 | Finding | Threat | Tool | Severity | Issue | Fixed by |
 |---|---|---|---|---|---|
-| F1: a forged `X-Forwarded-For` header is believed (details in the [inside audit](audit-internal.md#findings), where it was found) | S6 (also R1, D1) | Burp; code reading | medium | to file once this record is agreed | |
-| F3: nginx shows its version in every `Server` header and on its own error pages (`nginx/1.31.10`). Fix: `server_tokens off;` (frontend `nginx/nginx.conf`) | I5 | ZAP baseline and API scans | low | to file once this record is agreed | |
-| F4: no `Cross-Origin-Opener-Policy` or `Cross-Origin-Resource-Policy` header on the pages (frontend nginx) | I5, S4 (hardening) | ZAP baseline | low | to file once this record is agreed | |
+| F1: a forged `X-Forwarded-For` header is believed (details in the [inside audit](audit-internal.md#findings), where it was found) | S6 (also R1, D1) | Burp; code reading | medium | [workforce-ops-app/workforce-ops-frontend#141](https://github.com/workforce-ops-app/workforce-ops-frontend/issues/141) | |
+| F3: nginx shows its version in every `Server` header and on its own error pages (`nginx/1.31.10`). Fix: `server_tokens off;` (frontend `nginx/nginx.conf`) | I5 | ZAP baseline and API scans | low | [workforce-ops-app/workforce-ops-frontend#142](https://github.com/workforce-ops-app/workforce-ops-frontend/issues/142) | |
+| F4: no `Cross-Origin-Opener-Policy` or `Cross-Origin-Resource-Policy` header on the pages (frontend nginx) | I5, S4 (hardening) | ZAP baseline | low | [workforce-ops-app/workforce-ops-frontend#143](https://github.com/workforce-ops-app/workforce-ops-frontend/issues/143) | |
 
 None reaches another company's data or acts without permission, so none needed a private advisory. The scripted tools found no high or medium risk: ZAP's API scans, with and without the Origin header, gave the same 3 low and 4 informational alerts, so getting past the forged-request check exposed nothing new.
 
