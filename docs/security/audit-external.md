@@ -158,20 +158,22 @@ Filled from `check_signed_out.py` on the audited commit (`20261203T171136Z-signe
 
 ## Findings
 
-One row per finding (numbered as in the research results, F1 to F4). Severity as in the midterm audit: high (an attacker gets in, reads other data, or stops the service), medium, low.
+One row per finding (numbered as in the research results, F1 to F6). Severity as in the midterm audit: high (an attacker gets in, reads other data, or stops the service), medium, low.
 
 | Finding | Threat | Tool | Severity | Issue | Fixed by |
 |---|---|---|---|---|---|
 | F1: a forged `X-Forwarded-For` header is believed (details in the [inside audit](audit-internal.md#findings), where it was found) | S6 (also R1, D1) | Burp; code reading | medium | [workforce-ops-app/workforce-ops-frontend#141](https://github.com/workforce-ops-app/workforce-ops-frontend/issues/141) | |
 | F3: nginx shows its version in every `Server` header and on its own error pages (`nginx/1.31.10`). Fix: `server_tokens off;` (frontend `nginx/nginx.conf`) | I5 | ZAP baseline and API scans | low | [workforce-ops-app/workforce-ops-frontend#142](https://github.com/workforce-ops-app/workforce-ops-frontend/issues/142) | |
 | F4: no `Cross-Origin-Opener-Policy` or `Cross-Origin-Resource-Policy` header on the pages (frontend nginx) | I5, S4 (hardening) | ZAP baseline | low | [workforce-ops-app/workforce-ops-frontend#143](https://github.com/workforce-ops-app/workforce-ops-frontend/issues/143) | |
+| F5: old setup and reset links work again after a reactivation (details in the [inside audit](audit-internal.md#findings), where it was found); an outsider can use it only with a previously issued link | S5 | runtime testing; code reading | medium | [#244](https://github.com/workforce-ops-app/workforce-ops-backend/issues/244) | |
+| F6: an old reset link still works after a password change (as F5) | S5 | runtime testing; code reading | medium | [#245](https://github.com/workforce-ops-app/workforce-ops-backend/issues/245) | |
 
-None reaches another company's data or acts without permission, so none needed a private advisory. The scripted tools found no high or medium risk: ZAP's API scans, with and without the Origin header, gave the same 3 low and 4 informational alerts, so getting past the forged-request check exposed nothing new.
+None reaches another company's data. F5 and F6 act without permission through a previously issued link, but the application is not deployed anywhere, so all are filed as public issues rather than private advisories. The scripted tools found no high or medium risk: ZAP's API scans, with and without the Origin header, gave the same 3 low and 4 informational alerts, so getting past the forged-request check exposed nothing new.
 
 ## Summary for the report
 
 - **The untried cases:** every part of a row first marked not tried was run on 2026-12-05: all held.
 - **Threat rows:** 25: 22 Pass, 1 Observation (R4), and 2 rows with a Finding: S6 (F1, medium) and I5 (F3, low). F4 (low) came from the pages row.
 - **Endpoints:** the 4 public endpoints pass except F1 on sign-in; the pages carry F3 and F4. All 78 operations that need a session answered 401 with none.
-- **Findings by severity:** none high; 1 medium (F1, spoofing: a deployment setting shared by nginx and the API); 2 low (F3, F4, nginx hardening). All three are in the deployment, none in the application's code.
+- **Findings by severity:** none high; 1 medium (F1, spoofing: a deployment setting shared by nginx and the API); 2 low (F3, F4, nginx hardening). All three are in the deployment, none in the application's code. F5 and F6 (medium, authentication code) were found inside; an outsider can use them only with a previously issued link.
 - **For RQ2:** an outsider got no further than the sign-in, sign-up, and link checks, which all held (lockout, limits, identical answers, CSRF). The outside findings are information and hardening, plus F1, which inside attackers can use too. The comparison with the inside audit (P2, P3) is in the research report.
