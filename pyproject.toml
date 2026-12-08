@@ -12,10 +12,10 @@ description = "API for the Workforce Operations Application"
 readme = "README.md"
 requires-python = "==3.13.*"
 dependencies = [
-    "fastapi==0.165.0",
-    "uvicorn==0.54.0",
-    "pydantic-settings==2.16.3",
-    "sqlalchemy==2.1.9",
+    "fastapi==0.165.2",
+    "uvicorn==0.55.0",
+    "pydantic-settings==2.16.4",
+    "sqlalchemy==2.1.10",
     "alembic==1.20.1",
     "pymysql==1.2.4",
     # PyMySQL needs this for MySQL 8's default sign-in method (caching_sha2_password).
@@ -34,7 +34,7 @@ dev = [
     "mypy==2.4.1",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
-    "httpx2==2.16.2",
+    "httpx2==2.18.0",
     "pip-audit==2.10.1",
 ]
 
