@@ -19,7 +19,7 @@ dependencies = [
     "alembic==1.20.1",
     "pymysql==1.2.4",
     # PyMySQL needs this for MySQL 8's default sign-in method (caching_sha2_password).
-    "cryptography==50.0.2",
+    "cryptography==51.0.1",
     "uuid6==2025.0.1",
     # Argon2id password hashing (decision 0027).
     "argon2-cffi==25.1.0",
